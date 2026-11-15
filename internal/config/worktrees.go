@@ -205,7 +205,7 @@ func (c *Config) worktreeSites(byName map[string]Site) {
 			// port are the parent's own.
 			site := Site{
 				Name: name, Path: wt.Path, Type: parent.Kind(), PHP: parent.PHP, Node: parent.Node, Secured: parent.Secured,
-				Root: parent.Root, Parent: parent.Name, Branch: wt.Branch,
+				Group: parent.Group, Root: parent.Root, Parent: parent.Name, Branch: wt.Branch,
 			}
 			if parent.Domain != "" {
 				// The parent's name isn't its domain, so the worktree's isn't either.

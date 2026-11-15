@@ -255,6 +255,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			Domain  string `json:"domain"`
 			PHP     string `json:"php"`
 			Secured bool   `json:"secured"`
+			Group   string `json:"group"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -279,6 +280,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					site.Domain = existing.Domain
 				}
 			}
+			if err := cfg.SetGroup(&site, body.Group); err != nil {
+				return invalid("%v", err)
+			}
 			if err := cfg.Upsert(site); err != nil {
 				return invalid("%v", err)
 			}
@@ -299,6 +303,8 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			// Root is the document root on this machine, relative to the project ("" lets the
 			// project's .flockrc or detection decide again).
 			Root *string `json:"root"`
+			// Group is the group the site is listed under ("" takes it out of its group).
+			Group *string `json:"group"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -308,6 +314,11 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			site, ok := cfg.FindSite(r.PathValue("name"))
 			if !ok {
 				return invalid("no site named %s", r.PathValue("name"))
+			}
+			if body.Group != nil {
+				if err := cfg.SetGroup(&site, *body.Group); err != nil {
+					return invalid("%v", err)
+				}
 			}
 			if body.Type != nil {
 				if err := cfg.SetType(&site, *body.Type); err != nil {
