@@ -1198,6 +1198,7 @@ func (d *daemon) Status() api.Status {
 		Warnings:  d.warnings,
 		SiteTypes: siteTypes(),
 	}
+	st.Groups = api.GroupSites(st.Sites)
 	d.liveDevSites(st.Sites)
 	d.liveReverb(st.Sites)
 	if d.mail != nil {
