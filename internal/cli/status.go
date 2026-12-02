@@ -105,14 +105,18 @@ func newStatusCommand() *cobra.Command {
 }
 
 func newSitesCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "sites",
-		Short: "List linked and parked sites, and proxies",
+	var linked bool
+	cmd := &cobra.Command{
+		Use:     "sites",
+		Aliases: []string{"links"},
+		Short:   "List linked and parked sites, and proxies (links: only linked sites)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, err := load()
 			if err != nil {
 				return err
 			}
+			// `flock links` is `flock sites --linked`.
+			linked = linked || cmd.CalledAs() == "links"
 
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "SITE\tPHP\tURL\tROOT\tPATH")
@@ -120,6 +124,10 @@ func newSitesCommand() *cobra.Command {
 			st, err := s.client().Status(cmd.Context())
 			if err == nil {
 				for _, site := range st.Sites {
+					// Parked sites and worktrees are found, not linked.
+					if linked && (site.Parked || site.Parent != "") {
+						continue
+					}
 					url := site.URL
 					if site.Problem != "" {
 						url = "⚠ " + site.Problem
@@ -142,12 +150,17 @@ func newSitesCommand() *cobra.Command {
 					}
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", site.Name, version, url, root, site.Path)
 				}
-				printProxyRows(w, proxyRows(&st, s.cfg))
+				if !linked {
+					printProxyRows(w, proxyRows(&st, s.cfg))
+				}
 				return w.Flush()
 			}
 
 			// Daemon down: show what the config says.
 			for _, site := range s.cfg.AllSites() {
+				if linked && (site.Parked || site.Parent != "") {
+					continue
+				}
 				scheme := "http"
 				if site.Secured {
 					scheme = "https"
@@ -161,10 +174,14 @@ func newSitesCommand() *cobra.Command {
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s://%s\t%s\t%s\n", site.Name, version, scheme, s.cfg.Domain(site), root, site.Path)
 			}
-			printProxyRows(w, proxyRows(nil, s.cfg))
+			if !linked {
+				printProxyRows(w, proxyRows(nil, s.cfg))
+			}
 			return w.Flush()
 		},
 	}
+	cmd.Flags().BoolVar(&linked, "linked", false, "list only linked sites (flock links does the same)")
+	return cmd
 }
 
 // printProxyRows adds the proxies to `flock sites`: "proxy" where a site has its PHP version, and the
