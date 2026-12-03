@@ -514,13 +514,13 @@ var breakpointInterval = time.Second
 // breakpointsChanged reports whether a site gained or lost PhpStorm breakpoints since the last reload.
 func (d *daemon) breakpointsChanged() bool {
 	d.mu.Lock()
-	cfg, sites, found := d.cfg, d.sites, d.breakpointSites
+	cfg, found := d.cfg, d.breakpointSites
 	d.mu.Unlock()
 	if cfg == nil || !cfg.Xdebug || !cfg.XdebugBreakpoints {
 		return false
 	}
-	for _, site := range sites {
-		if d.breakpoints.Has(site.Path) != found[site.Path] {
+	for path, hadBreakpoint := range found {
+		if d.breakpoints.Has(path) != hadBreakpoint {
 			return true
 		}
 	}
