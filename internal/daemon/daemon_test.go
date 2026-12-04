@@ -23,6 +23,7 @@ import (
 	"flock/internal/paths"
 	"flock/internal/web"
 	"flock/internal/worktree"
+	"flock/internal/xdebug"
 )
 
 // TestMain keeps the daemons offline: without the package manifest, the first run doesn't
@@ -241,6 +242,41 @@ func TestReloadReportsSitesWithMissingPHP(t *testing.T) {
 	}
 	if len(status.Sites) != 1 || status.Sites[0].Problem != "PHP 7.0 is not installed" {
 		t.Fatalf("unexpected sites: %+v", status.Sites)
+	}
+}
+
+func TestBreakpointWatcherOnlyChecksSitesTrackedByReload(t *testing.T) {
+	rootless, served := t.TempDir(), t.TempDir()
+	setBreakpoint := func(site string) {
+		t.Helper()
+		file := xdebug.Workspace(site)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, file, `<component name="XDebuggerManager"><line-breakpoint enabled="true" type="php"/></component>`)
+	}
+	d := &daemon{
+		cfg:             &config.Config{Xdebug: true, XdebugBreakpoints: true},
+		sites:           []api.SiteStatus{{Path: rootless, RootState: "empty"}, {Path: served}},
+		breakpointSites: map[string]bool{served: false},
+	}
+	setBreakpoint(rootless)
+	if d.breakpointsChanged() {
+		t.Fatal("a breakpoint on the no-index page triggered a reload")
+	}
+	setBreakpoint(served)
+	if !d.breakpointsChanged() {
+		t.Fatal("missed the first breakpoint on a served site")
+	}
+	d.breakpointSites[served] = true
+	if d.breakpointsChanged() {
+		t.Fatal("unchanged breakpoints triggered another reload")
+	}
+	if err := os.Remove(xdebug.Workspace(served)); err != nil {
+		t.Fatal(err)
+	}
+	if !d.breakpointsChanged() {
+		t.Fatal("missed removal of the last breakpoint on a served site")
 	}
 }
 
