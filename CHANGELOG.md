@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.4.0](https://github.com/flock-php/flock/compare/v1.3.0...v1.4.0) (2026-12-05)
+
+
+### Features
+
+* create apps from built-in templates as a daemon job with progress, replacing apps.conf ([42c01fc](https://github.com/flock-php/flock/commit/42c01fc50d484e03590cdd21a5c110be9d5aed0e))
+* create new project based on templates ([ff8f883](https://github.com/flock-php/flock/commit/ff8f883d7a154a127982a3ed265c19387d980f55))
+
+
+### Bug Fixes
+
+* accept the cancellation of an app's creation in the CLI instead of reporting it as failed ([1b43fa1](https://github.com/flock-php/flock/commit/1b43fa1f32836d242614fc51b24d3761239a3d70))
+* keep the Linux progress dialog usable and isolate the toolchain test from the machine ([29d038c](https://github.com/flock-php/flock/commit/29d038c2c3fe9eab65cb7eab4202ec6676184b5b))
+* refuse archive entries written through links or linking outside the archive ([6f3461f](https://github.com/flock-php/flock/commit/6f3461fdb142db22fc44078183402f29f360b618))
+
 ## [1.3.0](https://github.com/flock-php/flock/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
