@@ -43,12 +43,12 @@ internal sealed partial class WorktreeDetailViewModel : DetailViewModel
     public bool HasNoParent => !hasParent;
 
     // Settings: the site's, so they are changed there.
-    public bool IsPhp => !worktree.IsNode;
-    public bool IsNode => worktree.IsNode;
+    public bool IsPhp => !worktree.HasDevServer;
+    public bool IsNode => worktree.HasDevServer;
     public string PhpText => $"PHP {worktree.Php}";
     public string NodeText => worktree.Node is { Length: > 0 } node ? $"Node {node}" : Strings.Worktrees_None;
     public string HttpsText => worktree.Secured ? Strings.Worktrees_On : Strings.Worktrees_Off;
-    public string SettingsNote => worktree.IsNode
+    public string SettingsNote => worktree.HasDevServer
         ? Localization.Format(Strings.Worktrees_UsesSiteSettingsNode, Parent)
         : Localization.Format(Strings.Worktrees_UsesSiteSettings, Parent);
 
@@ -96,7 +96,7 @@ internal sealed partial class WorktreeDetailViewModel : DetailViewModel
     public bool HasLog => Setup is { Log.Length: > 0 };
     public bool CanRunAgain => Setup is { IsBusy: false };
 
-    public OutputSource? Output => worktree.IsNode ? DevServer.Output : null;
+    public OutputSource? Output => worktree.HasDevServer ? DevServer.Output : null;
 
     public void Hide()
     {

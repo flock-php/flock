@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	"flock/internal/api"
 	"flock/internal/binaries"
@@ -88,7 +89,7 @@ func (d *daemon) RestartSite(name string) error {
 	if !ok {
 		return fmt.Errorf("no site named %s", name)
 	}
-	node := site.Kind() == config.TypeNode
+	node := site.DevServer()
 	if !site.FrankenPHP() && !node {
 		return fmt.Errorf("%s doesn't run on FrankenPHP", name)
 	}
@@ -96,9 +97,11 @@ func (d *daemon) RestartSite(name string) error {
 	d.restarts[name]++
 	d.mu.Unlock()
 	if node {
-		d.node.mu.Lock()
-		d.node.wake(name)
-		d.node.mu.Unlock()
+		d.dev.mu.Lock()
+		d.dev.wake(name)
+		// The build page counts from this start, not from when the site first woke.
+		d.dev.started[name] = time.Now()
+		d.dev.mu.Unlock()
 	}
 	return d.reload()
 }

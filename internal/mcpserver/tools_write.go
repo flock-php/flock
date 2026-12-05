@@ -20,6 +20,7 @@ import (
 	"flock/internal/php"
 	"flock/internal/postgres"
 	"flock/internal/project"
+	"flock/internal/sitetype"
 )
 
 // additive marks tools that change something but never remove anything.
@@ -59,7 +60,7 @@ func (s *server) addWriteTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "link_site",
-		Description: "Serve a project folder as a Flock site at https://<name>.test (by default the project Flock was started in, named after its folder).",
+		Description: "Serve a project folder as a Flock site at https://<name>.test, or at a domain of its own (by default the project Flock was started in, named after its folder).",
 		Annotations: additive(true),
 	}, s.linkSite)
 
@@ -88,15 +89,15 @@ func (s *server) addWriteTools(srv *mcp.Server) {
 			"working on the project gets it); pin without a version pins the one the site uses now.\n" +
 			"- add_domain (domain): an extra domain, a subdomain (\"tenant1\" → tenant1.<site>.test) or an alias (\"my-app-2.test\").\n" +
 			"- set_server (server, worker): run PHP through FastCGI (PHP-FPM) or FrankenPHP, optionally in Octane's worker mode.\n" +
-			"- set_type (type): serve it as a php site or as a node app, whose dev server (npm run dev) Flock starts on the first visit.\n" +
+			"- set_type (type): serve it as a php site, or as a node, rust (Laravel for Rust) or go (Laravel for Go) app, whose dev server (npm run dev, laravel dev) Flock starts on the first visit.\n" +
 			"- reverb_on / reverb_off: run or stop the Laravel app's Reverb server, reached at wss://<site>.test/app; site_info shows the .env lines it needs.\n" +
-			"- restart: restart a FrankenPHP site's process, e.g. so Octane workers load changed code, or a Node.js app's dev server.\n" +
+			"- restart: restart a FrankenPHP site's process, e.g. so Octane workers load changed code, or a Node.js, Rust or Go app's dev server.\n" +
 			"- restart_reverb: restart the site's Reverb server, e.g. so it loads changed code.\n" +
-			"- stop: stop a Node.js app's dev server until the site's next request (it also stops after 30 idle minutes).",
+			"- stop: stop a Node.js, Rust or Go app's dev server until the site's next request (it also stops after 30 idle minutes).",
 		Annotations: additive(false),
 		InputSchema: schema[updateSiteIn](map[string][]any{
 			"action": {"secure", "unsecure", "isolate", "unisolate", "pin", "unpin", "add_domain", "set_server", "set_type", "reverb_on", "reverb_off", "restart", "restart_reverb", "stop"},
-			"type":   {"php", "node"},
+			"type":   {"php", "node", "rust", "go"},
 			"tool":   {"php", "node"},
 			"server": {"fastcgi", "frankenphp"},
 			"worker": {"classic", "octane"},
@@ -617,6 +618,8 @@ func (s *server) installNode(ctx context.Context, req *mcp.CallToolRequest, vers
 type linkSiteIn struct {
 	Path string `json:"path,omitempty" jsonschema:"the project folder (absolute); defaults to the folder Flock was started in"`
 	Name string `json:"name,omitempty" jsonschema:"the site's name, which makes its domain <name>.test; defaults to the folder's name"`
+	// Domain is for names of more labels, which a name can't give.
+	Domain string `json:"domain,omitempty" jsonschema:"the domain to serve the site as instead, e.g. filament.ui-playground.test (the .test is optional); names the site after it"`
 }
 
 type siteActionOut struct {
@@ -631,7 +634,7 @@ func (s *server) linkSite(ctx context.Context, _ *mcp.CallToolRequest, in linkSi
 	}
 	dir = filepath.Clean(dir)
 
-	if in.Name == "" {
+	if in.Name == "" && in.Domain == "" {
 		if st, err := s.Daemon.Status(ctx); err == nil {
 			for _, site := range st.Sites {
 				if site.Path == dir {
@@ -642,13 +645,18 @@ func (s *server) linkSite(ctx context.Context, _ *mcp.CallToolRequest, in linkSi
 		}
 	}
 
-	st, err := s.Daemon.LinkSite(ctx, dir, in.Name)
+	st, err := s.Daemon.LinkSite(ctx, dir, in.Name, in.Domain)
 	if err != nil {
 		return nil, siteActionOut{}, err
 	}
 	name := config.SiteName(cmpOr(in.Name, filepath.Base(dir)))
+	// A domain names the site after it (see config.SetDomain), so that site is found by its folder and
+	// its domain: the folder alone may be another site's too.
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Domain)), ".")
 	for _, site := range st.Sites {
-		if site.Name == name {
+		tld, hasTLD := strings.CutPrefix(site.Domain, domain+".")
+		linked := site.Path == dir && (site.Domain == domain || hasTLD && !strings.Contains(tld, "."))
+		if in.Domain == "" && site.Name == name || in.Domain != "" && linked {
 			info := siteInfoOf(site)
 			msg := fmt.Sprintf("Linked: %s is served at %s.", dir, info.URL)
 			if info.Problem != "" {
@@ -657,7 +665,7 @@ func (s *server) linkSite(ctx context.Context, _ *mcp.CallToolRequest, in linkSi
 			return nil, siteActionOut{Message: msg, Site: &info}, nil
 		}
 	}
-	return nil, siteActionOut{Message: "Linked " + dir + " as " + name + "."}, nil
+	return nil, siteActionOut{Message: "Linked " + dir + " as " + cmpOr(in.Domain, name) + "."}, nil
 }
 
 type proxySiteIn struct {
@@ -820,8 +828,8 @@ func (s *server) updateSite(ctx context.Context, _ *mcp.CallToolRequest, in upda
 		st, err = s.Daemon.UpdateSite(ctx, site.Name, change)
 		msg = fmt.Sprintf("%s now runs on %s.", site.Name, in.Server)
 	case "set_type":
-		if in.Type != config.TypePHP && in.Type != config.TypeNode {
-			return nil, siteActionOut{}, errors.New("set_type needs type: php or node")
+		if !sitetype.Valid(in.Type) {
+			return nil, siteActionOut{}, errors.New("set_type needs type: " + config.Types)
 		}
 		st, err = s.Daemon.UpdateSite(ctx, site.Name, api.SiteChange{Type: &in.Type})
 		msg = fmt.Sprintf("%s is served as a %s site.", site.Name, config.TypeName(in.Type))

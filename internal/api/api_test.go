@@ -30,7 +30,9 @@ type fakeBackend struct {
 	catalog *catalog.Manager
 	root    string
 	sites   []SiteStatus
-	php     *php.Manager
+	// shutdowns counts Shutdown calls.
+	shutdowns int
+	php       *php.Manager
 
 	pg         *postgres.Manager
 	frankenphp *frankenphp.Manager
@@ -82,6 +84,7 @@ func (f *fakeBackend) RemoveWorktree(context.Context, string, bool) (string, err
 
 func (f *fakeBackend) Status() Status      { return Status{Sites: f.sites} }
 func (f *fakeBackend) Reload() error       { return nil }
+func (f *fakeBackend) Shutdown()           { f.shutdowns++ }
 func (f *fakeBackend) Root() string        { return f.root }
 func (f *fakeBackend) ReleasePHP(string)   {}
 func (f *fakeBackend) Services() []Service { return []Service{} }
@@ -125,6 +128,18 @@ func call(t *testing.T, method, url, token, body string) (*http.Response, string
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	return resp, string(data)
+}
+
+func TestShutdownAnswersAndStopsTheDaemon(t *testing.T) {
+	backend := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, backend, "")
+
+	if resp, _ := call(t, "POST", srv.URL+"/v1/shutdown", "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown: %d", resp.StatusCode)
+	}
+	if backend.shutdowns != 1 {
+		t.Fatalf("want 1 shutdown, got %d", backend.shutdowns)
+	}
 }
 
 func TestTokenIsRequiredWhenConfigured(t *testing.T) {
@@ -330,6 +345,23 @@ func TestSiteAndParkedEndpoints(t *testing.T) {
 	}
 	if resp, _ := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":"relative/dir"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("relative path must be rejected, got %d", resp.StatusCode)
+	}
+
+	other := t.TempDir()
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(other)+`,"domain":"filament.ui-playground.test"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link with a domain: %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("filament-ui-playground"); !ok || site.Path != other || site.Domain != "filament.ui-playground.test" {
+		t.Fatalf("site not linked with its domain: %+v", b.config(t).Sites)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(project)+`,"domain":"filament.ui-playground"}`); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already named") {
+		t.Fatalf("a domain another site has must be rejected, got %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(other)+`,"name":"filament-ui-playground"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link again: %d %s", resp.StatusCode, body)
+	}
+	if site, _ := b.config(t).FindSite("filament-ui-playground"); site.Domain != "filament.ui-playground.test" {
+		t.Fatalf("a site linked again must keep its domain: %+v", site)
 	}
 
 	parent := filepath.Dir(project)

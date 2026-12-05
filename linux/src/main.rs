@@ -186,6 +186,8 @@ fn main() -> glib::ExitCode {
     // --screenshot <file.png>: renders that window (else the main one) once it shows the status,
     // saves it and quits (development and the docs' screenshots).
     let background = args.iter().any(|a| a == "--background");
+    // A restart of the app only (app.relaunch): a stopped Flock stays stopped over it.
+    let relaunched = flag("--after").is_some();
     let open = flag("--open");
     let screenshot = flag("--screenshot").map(PathBuf::from);
 
@@ -207,6 +209,9 @@ fn main() -> glib::ExitCode {
         }
         let main = window::MainWindow::new(app, m.clone());
         m.start_polling();
+        if screenshot.is_none() && !relaunched {
+            m.start_if_stopped();
+        }
         w.main.replace(Some(main.clone()));
         // At login, the window only shows if there is no tray to stay in.
         let mut shown = (!background || screenshot.is_some()).then(|| w.main()).flatten();
@@ -240,7 +245,8 @@ fn main() -> glib::ExitCode {
     });
 
     // app.settings opens General, app.open('settings/sites') a pane, app.open('mail') a window.
-    let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
+    let m = model.clone();
+    let quit = gio::ActionEntry::builder("quit").activate(move |app: &adw::Application, _, _| quit_flock(app, &m)).build();
     let (m, w) = (model.clone(), windows.clone());
     let open_action = gio::ActionEntry::builder("open")
         .parameter_type(Some(glib::VariantTy::STRING))
@@ -311,8 +317,43 @@ fn start_tray(app: &adw::Application, model: &Rc<model::AppModel>, windows: &Rc<
             m.change_settings(change, move |error| model.report(error));
         }
         tray::Command::Restart => m.restart(),
-        tray::Command::Quit => app.quit(),
+        tray::Command::Start => m.start(),
+        tray::Command::Stop => m.stop(),
+        tray::Command::Quit => quit_flock(&app, &m),
         tray::Command::Available(_) => {}
+    });
+}
+
+/// The user's Quit (the menus, Ctrl+Q): stops the daemon and everything it runs first, as quitting
+/// other local environments does. Closing the window where there is no tray, logging out and
+/// shutting down don't come here, so Flock is then still on.
+fn quit_flock(app: &adw::Application, model: &Rc<model::AppModel>) {
+    if model.needs_setup() {
+        app.quit();
+        return;
+    }
+    // The app stays until `flock stop` is done, also with every window closed.
+    let guard = app.hold();
+    let app = app.clone();
+    model.stop_then(move |error| {
+        let Some(error) = error else {
+            drop(guard);
+            app.quit();
+            return;
+        };
+        // Flock could not be stopped: ask before leaving it running.
+        let dialog = adw::AlertDialog::new(Some(tr!("app.could_not_be_stopped")), Some(&error));
+        dialog.add_response("cancel", tr!("common.cancel"));
+        dialog.add_response("quit", tr!("app.quit_anyway"));
+        dialog.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
+        let (quitting, guard) = (app.clone(), RefCell::new(Some(guard)));
+        dialog.connect_response(None, move |_, response| {
+            guard.take();
+            if response == "quit" {
+                quitting.quit();
+            }
+        });
+        dialog.present(app.active_window().as_ref());
     });
 }
 

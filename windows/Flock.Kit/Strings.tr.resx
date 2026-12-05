@@ -154,6 +154,9 @@
     <data name="App_Conflict_Uses" xml:space="preserve">
         <value>{0} kullanıyor</value>
     </data>
+    <data name="App_CouldNotBeStopped" xml:space="preserve">
+        <value>Flock durdurulamadı</value>
+    </data>
     <data name="App_CouldNotOpen" xml:space="preserve">
         <value>Bu öğe açılamadı.</value>
     </data>
@@ -183,6 +186,9 @@
 
 Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     </data>
+    <data name="App_CouldNotStop" xml:space="preserve">
+        <value>Flock durdurulamadı ({0}).</value>
+    </data>
     <data name="App_DidNotStart" xml:space="preserve">
         <value>İşlem başlamadı.</value>
     </data>
@@ -200,6 +206,14 @@ Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     </data>
     <data name="App_OutcomeUnknown" xml:space="preserve">
         <value>Bağlantı başarısız oldu. Değişiklik tamamlanmış olabilir; yeniden denemeden önce durumunu yenileyin.</value>
+    </data>
+    <data name="App_QuitAnywayQuestion" xml:space="preserve">
+        <value>{0}
+
+Uygulamadan yine de çıkılsın mı? Flock çalışmaya devam eder.</value>
+    </data>
+    <data name="App_Stopped" xml:space="preserve">
+        <value>Flock durduruldu</value>
     </data>
     <data name="App_Timeout" xml:space="preserve">
         <value>Flock, {0} {1} isteğine zamanında yanıt vermedi</value>
@@ -329,6 +343,9 @@ Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     </data>
     <data name="Common_TryAgain" xml:space="preserve">
         <value>Yeniden dene</value>
+    </data>
+    <data name="Common_TurnFlockOnOrOff" xml:space="preserve">
+        <value>Flock'u aç veya kapat</value>
     </data>
     <data name="Common_Uninstall" xml:space="preserve">
         <value>Kaldır</value>
@@ -915,8 +932,14 @@ Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     <data name="Menu_Status_Running" xml:space="preserve">
         <value>Çalışıyor</value>
     </data>
+    <data name="Menu_Status_Stopped" xml:space="preserve">
+        <value>Durduruldu</value>
+    </data>
     <data name="Menu_Status_Updating" xml:space="preserve">
         <value>Güncelleniyor…</value>
+    </data>
+    <data name="Menu_StopFlock" xml:space="preserve">
+        <value>Flock'u Durdur</value>
     </data>
     <data name="Menu_Stopped" xml:space="preserve">
         <value>durduruldu</value>
@@ -1557,6 +1580,18 @@ Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     <data name="Sites_AddSite" xml:space="preserve">
         <value>Site Ekle…</value>
     </data>
+    <data name="Sites_AddSiteDomain" xml:space="preserve">
+        <value>Domain</value>
+    </data>
+    <data name="Sites_AddSiteHelp" xml:space="preserve">
+        <value>Flock bunu {0} olarak ya da {1} gibi seçtiğiniz bir domain ile sunar.</value>
+    </data>
+    <data name="Sites_AddSiteServedAs" xml:space="preserve">
+        <value>Flock bunu {0} olarak sunar.</value>
+    </data>
+    <data name="Sites_AddSiteTitle" xml:space="preserve">
+        <value>{0} Ekle</value>
+    </data>
     <data name="Sites_AddToComposer" xml:space="preserve">
         <value>composer.json'a Ekle…</value>
     </data>
@@ -1634,6 +1669,9 @@ Ayrıntılar %LocalAppData%\Flock\tray.log dosyasında.</value>
     </data>
     <data name="Sites_DevServerFootnote" xml:space="preserve">
         <value>Flock, site ziyaret edildiğinde projenin dev betiğini Node.js sürümüyle çalıştırır ve 30 dakika ziyaret olmazsa durdurur.</value>
+    </data>
+    <data name="Sites_DevServerFootnoteRust" xml:space="preserve">
+        <value>Flock, site ziyaret edildiğinde uygulamayı derler ve laravel dev komutunu çalıştırır, 30 dakika ziyaret olmazsa durdurur.</value>
     </data>
     <data name="Sites_DocumentRoot" xml:space="preserve">
         <value>Belge kök dizini</value>

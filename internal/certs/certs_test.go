@@ -31,7 +31,8 @@ func TestIssuesSiteCertsValidForDomainAndSubdomains(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, host := range []string{"watchtower.test", "api.watchtower.test"} {
+	// localhost too: the project's Vite dev server is handed the certificate.
+	for _, host := range []string{"watchtower.test", "api.watchtower.test", "localhost"} {
 		if err := verify(t, ca, certPath, host); err != nil {
 			t.Fatalf("%s: %v", host, err)
 		}

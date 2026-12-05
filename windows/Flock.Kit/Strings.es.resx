@@ -154,6 +154,9 @@
     <data name="App_Conflict_Uses" xml:space="preserve">
         <value>usa {0}</value>
     </data>
+    <data name="App_CouldNotBeStopped" xml:space="preserve">
+        <value>No se pudo detener Flock</value>
+    </data>
     <data name="App_CouldNotOpen" xml:space="preserve">
         <value>No se pudo abrir este elemento.</value>
     </data>
@@ -183,6 +186,9 @@
 
 Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
     </data>
+    <data name="App_CouldNotStop" xml:space="preserve">
+        <value>No se pudo detener Flock ({0}).</value>
+    </data>
     <data name="App_DidNotStart" xml:space="preserve">
         <value>El proceso no se inició.</value>
     </data>
@@ -200,6 +206,14 @@ Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="App_OutcomeUnknown" xml:space="preserve">
         <value>La conexión falló. Es posible que el cambio se haya completado; actualiza su estado antes de volver a intentarlo.</value>
+    </data>
+    <data name="App_QuitAnywayQuestion" xml:space="preserve">
+        <value>{0}
+
+¿Salir de la aplicación de todos modos? Flock seguirá en ejecución.</value>
+    </data>
+    <data name="App_Stopped" xml:space="preserve">
+        <value>Flock está detenido</value>
     </data>
     <data name="App_Timeout" xml:space="preserve">
         <value>Flock no respondió a {0} {1} a tiempo</value>
@@ -329,6 +343,9 @@ Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Common_TryAgain" xml:space="preserve">
         <value>Volver a intentarlo</value>
+    </data>
+    <data name="Common_TurnFlockOnOrOff" xml:space="preserve">
+        <value>Activar o desactivar Flock</value>
     </data>
     <data name="Common_Uninstall" xml:space="preserve">
         <value>Desinstalar</value>
@@ -915,8 +932,14 @@ Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
     <data name="Menu_Status_Running" xml:space="preserve">
         <value>En ejecución</value>
     </data>
+    <data name="Menu_Status_Stopped" xml:space="preserve">
+        <value>Detenido</value>
+    </data>
     <data name="Menu_Status_Updating" xml:space="preserve">
         <value>Actualizando…</value>
+    </data>
+    <data name="Menu_StopFlock" xml:space="preserve">
+        <value>Detener Flock</value>
     </data>
     <data name="Menu_Stopped" xml:space="preserve">
         <value>detenido</value>
@@ -1384,7 +1407,7 @@ Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
         <value>Se canceló el guardado de las preferencias.</value>
     </data>
     <data name="Settings_StartDaemonToChange" xml:space="preserve">
-        <value>Inicia el demonio para cambiar su configuración.</value>
+        <value>Inicia Flock para cambiar su configuración.</value>
     </data>
     <data name="Settings_WindowTitle" xml:space="preserve">
         <value>Configuración de Flock</value>
@@ -1556,6 +1579,18 @@ Encontrarás los detalles en %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Sites_AddSite" xml:space="preserve">
         <value>Añadir sitio…</value>
+    </data>
+    <data name="Sites_AddSiteDomain" xml:space="preserve">
+        <value>Dominio</value>
+    </data>
+    <data name="Sites_AddSiteHelp" xml:space="preserve">
+        <value>Flock lo sirve como {0}, o como un dominio de tu elección, por ejemplo {1}.</value>
+    </data>
+    <data name="Sites_AddSiteServedAs" xml:space="preserve">
+        <value>Flock lo sirve como {0}.</value>
+    </data>
+    <data name="Sites_AddSiteTitle" xml:space="preserve">
+        <value>Añadir {0}</value>
     </data>
     <data name="Sites_AddToComposer" xml:space="preserve">
         <value>Añadir a composer.json…</value>

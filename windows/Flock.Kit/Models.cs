@@ -44,6 +44,8 @@ public sealed class Status
     public int DumpCount { get; init; }
     public int EventCount { get; init; }
     public List<Site> Sites { get; init; } = [];
+    /// <summary>The types a site can be, in the order they are offered.</summary>
+    public List<SiteTypeInfo> SiteTypes { get; init; } = [];
     /// <summary>Names served by a server of their own, e.g. a Node.js dev server (`flock proxy`); empty from older daemons.</summary>
     public List<Proxy> Proxies { get; init; } = [];
     public List<Process> Processes { get; init; } = [];
@@ -215,11 +217,13 @@ public sealed class Status
         public const string Failed = "failed";
     }
 
-    /// <summary>A Node.js site's dev server, which Flock starts on the site's first request.</summary>
-    public sealed class SiteNodeServer
+    /// <summary>The dev server of a Node.js, Rust or Go site, which Flock starts on the site's first request.</summary>
+    public sealed class SiteDevServer
     {
-        /// <summary>One of NodeServerState.</summary>
-        public string State { get; init; } = NodeServerState.Sleeping;
+        /// <summary>Flock compiles the app before its dev server runs, rather than running the project's dev script.</summary>
+        public bool Builds { get; init; }
+        /// <summary>One of DevServerState.</summary>
+        public string State { get; init; } = DevServerState.Sleeping;
         public int Port { get; init; }
         public string Command { get; init; } = "";
         public string Problem { get; init; } = "";
@@ -227,26 +231,26 @@ public sealed class Status
         public string Log { get; init; } = "";
 
         [JsonIgnore]
-        public bool CanStart => State is NodeServerState.Sleeping or NodeServerState.Failed;
+        public bool CanStart => State is DevServerState.Sleeping or DevServerState.Failed;
 
         [JsonIgnore]
-        public bool CanStop => State is NodeServerState.Starting or NodeServerState.Running;
+        public bool CanStop => State is DevServerState.Starting or DevServerState.Running;
 
         [JsonIgnore]
-        public bool CanRestart => State == NodeServerState.Running;
+        public bool CanRestart => State == DevServerState.Running;
 
         [JsonIgnore]
         public string StateLabel => State switch
         {
-            NodeServerState.Starting => Strings.Sites_Server_Starting,
-            NodeServerState.Running => Localization.Format(Strings.Sites_Server_RunningOnPort, Port),
-            NodeServerState.Failed => Problem.Length > 0 ? Localization.Format(Strings.Sites_Server_StoppedBecause, Problem) : Strings.Sites_Server_Stopped,
+            DevServerState.Starting => Strings.Sites_Server_Starting,
+            DevServerState.Running => Localization.Format(Strings.Sites_Server_RunningOnPort, Port),
+            DevServerState.Failed => Problem.Length > 0 ? Localization.Format(Strings.Sites_Server_StoppedBecause, Problem) : Strings.Sites_Server_Stopped,
             _ => Strings.Sites_Server_Sleeping,
         };
     }
 
-    /// <summary>Values of SiteNodeServer.State.</summary>
-    public static class NodeServerState
+    /// <summary>Values of SiteDevServer.State.</summary>
+    public static class DevServerState
     {
         public const string Sleeping = "sleeping";
         public const string Starting = "starting";
@@ -254,11 +258,23 @@ public sealed class Status
         public const string Failed = "failed";
     }
 
-    /// <summary>Values of Site.Type.</summary>
+    /// <summary>The values of Site.Type the app treats in a way of its own; the daemon lists them all (Status.SiteTypes).</summary>
     public static class SiteType
     {
         public const string Php = "php";
+        /// <summary>A Node.js app, which has a Node.js version to show.</summary>
         public const string Node = "node";
+    }
+
+    /// <summary>A type a site can be, as the daemon lists them.</summary>
+    public sealed class SiteTypeInfo
+    {
+        /// <summary>What Site.Type and SiteChange.Type hold: "go".</summary>
+        public string Key { get; init; } = SiteType.Php;
+        /// <summary>How it is shown: "Go".</summary>
+        public string Name { get; init; } = "";
+        /// <summary>A site of the type is served by a dev server Flock runs.</summary>
+        public bool DevServer { get; init; }
     }
 
     /// <summary>One of a site's extra domains: a subdomain ("tenant1") or an alias ("my-app-2.test").</summary>
@@ -326,13 +342,16 @@ public sealed class Status
         public bool ReverbAvailable { get; init; }
         /// <summary>The site's Reverb server, while it is turned on.</summary>
         public SiteReverb? Reverb { get; init; }
-        /// <summary>What the site is: SiteType.Php (also when an older daemon leaves it out) or SiteType.Node.</summary>
+        /// <summary>The key of the site's type: SiteType.Php (also when an older daemon leaves it out), or another of Status.SiteTypes.</summary>
         public string Type { get; init; } = SiteType.Php;
-        /// <summary>A Node.js site's dev server.</summary>
-        public SiteNodeServer? NodeServer { get; init; }
+        /// <summary>How the type is shown: "Node.js".</summary>
+        public string TypeName { get; init; } = "";
+        /// <summary>The dev server of a site whose type has one (a Node.js, Rust or Go app).</summary>
+        public SiteDevServer? DevServer { get; init; }
 
+        /// <summary>An app served by its dev server rather than by PHP.</summary>
         [JsonIgnore]
-        public bool IsNode => Type == SiteType.Node;
+        public bool HasDevServer => DevServer is not null;
         /// <summary>Whether the project uses Laravel Boost and has Flock's guideline: "" (no Boost) or one of BoostState.</summary>
         public string Boost { get; init; } = "";
         /// <summary>The site's tunnel (`flock share`), while there is one.</summary>

@@ -161,6 +161,10 @@
         <value>uses {0}</value>
         <comment>{0}: the ports ("port 80 (HTTP) and port 443 (HTTPS)")</comment>
     </data>
+    <data name="App_CouldNotBeStopped" xml:space="preserve">
+        <value>Flock could not be stopped</value>
+        <comment>Title of the question asked when quitting Flock couldn't stop it</comment>
+    </data>
     <data name="App_CouldNotOpen" xml:space="preserve">
         <value>Could not open this item.</value>
     </data>
@@ -194,6 +198,10 @@
 Details are in %LocalAppData%\Flock\tray.log.</value>
         <comment>{0}: the error</comment>
     </data>
+    <data name="App_CouldNotStop" xml:space="preserve">
+        <value>Could not stop Flock ({0}).</value>
+        <comment>{0}: the flock executable</comment>
+    </data>
     <data name="App_DidNotStart" xml:space="preserve">
         <value>The process did not start.</value>
     </data>
@@ -213,6 +221,16 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="App_OutcomeUnknown" xml:space="preserve">
         <value>The connection failed. The change may have completed; refresh its state before retrying.</value>
+    </data>
+    <data name="App_QuitAnywayQuestion" xml:space="preserve">
+        <value>{0}
+
+Quit the app anyway? Flock keeps running.</value>
+        <comment>{0}: why Flock could not be stopped</comment>
+    </data>
+    <data name="App_Stopped" xml:space="preserve">
+        <value>Flock is stopped</value>
+        <comment>Title where a window can't show its content because the user turned Flock off</comment>
     </data>
     <data name="App_Timeout" xml:space="preserve">
         <value>Flock did not answer {0} {1} in time</value>
@@ -371,6 +389,10 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Common_TryAgain" xml:space="preserve">
         <value>Try again</value>
+    </data>
+    <data name="Common_TurnFlockOnOrOff" xml:space="preserve">
+        <value>Turn Flock on or off</value>
+        <comment>Tooltip of the switch that stops or starts the daemon and its services</comment>
     </data>
     <data name="Common_Uninstall" xml:space="preserve">
         <value>Uninstall</value>
@@ -993,8 +1015,16 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     <data name="Menu_Status_Running" xml:space="preserve">
         <value>Running</value>
     </data>
+    <data name="Menu_Status_Stopped" xml:space="preserve">
+        <value>Stopped</value>
+        <comment>Flock's state after the user turned it off (the switch, Quit or `flock stop`)</comment>
+    </data>
     <data name="Menu_Status_Updating" xml:space="preserve">
         <value>Updating…</value>
+    </data>
+    <data name="Menu_StopFlock" xml:space="preserve">
+        <value>Stop Flock</value>
+        <comment>Stops the daemon and its services until Flock is started again</comment>
     </data>
     <data name="Menu_Stopped" xml:space="preserve">
         <value>stopped</value>
@@ -1538,7 +1568,7 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
         <value>Preference save canceled.</value>
     </data>
     <data name="Settings_StartDaemonToChange" xml:space="preserve">
-        <value>Start the daemon to change its settings.</value>
+        <value>Start Flock to change its settings.</value>
     </data>
     <data name="Settings_WindowTitle" xml:space="preserve">
         <value>Flock Settings</value>
@@ -1726,6 +1756,21 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     <data name="Sites_AddSite" xml:space="preserve">
         <value>Add Site…</value>
     </data>
+    <data name="Sites_AddSiteDomain" xml:space="preserve">
+        <value>Domain</value>
+    </data>
+    <data name="Sites_AddSiteHelp" xml:space="preserve">
+        <value>Flock serves it as {0}, or as a domain of your choosing, like {1}.</value>
+        <comment>{0}: the domain the folder gets by default, {1}: an example of another domain</comment>
+    </data>
+    <data name="Sites_AddSiteServedAs" xml:space="preserve">
+        <value>Flock serves it as {0}.</value>
+        <comment>{0}: the domain typed</comment>
+    </data>
+    <data name="Sites_AddSiteTitle" xml:space="preserve">
+        <value>Add {0}</value>
+        <comment>{0}: the name of the chosen folder</comment>
+    </data>
     <data name="Sites_AddToComposer" xml:space="preserve">
         <value>Add to composer.json…</value>
     </data>
@@ -1812,6 +1857,10 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Sites_DevServerFootnote" xml:space="preserve">
         <value>Flock runs the project's dev script with its Node.js version when the site is visited, and stops it after 30 minutes without visits.</value>
+    </data>
+    <data name="Sites_DevServerFootnoteRust" xml:space="preserve">
+        <value>Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits.</value>
+        <comment>A Rust or Go site's dev server; laravel dev is a command</comment>
     </data>
     <data name="Sites_DocumentRoot" xml:space="preserve">
         <value>Document root</value>
@@ -2265,7 +2314,7 @@ Details are in %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Sites_Type" xml:space="preserve">
         <value>Type</value>
-        <comment>A site's type: PHP or Node.js</comment>
+        <comment>A site's type: PHP, Node.js, Rust or Go</comment>
     </data>
     <data name="Sites_Unpin" xml:space="preserve">
         <value>Unpin</value>

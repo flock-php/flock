@@ -94,6 +94,9 @@ msgstr "Cierra {app}"
 msgid "app.copy_database"
 msgstr "copia"
 
+msgid "app.could_not_be_stopped"
+msgstr "No se pudo detener Flock"
+
 msgid "app.could_not_relaunch"
 msgstr "No se pudo volver a abrir Flock: {error}"
 
@@ -123,11 +126,17 @@ msgstr "Flock no está en ejecución"
 msgid "app.program_uses_ports"
 msgstr "{program} usa {ports}."
 
+msgid "app.quit_anyway"
+msgstr "Salir de todos modos"
+
 msgid "app.running_version"
 msgstr "En ejecución · {version}"
 
 msgid "app.shared_database"
 msgstr "compartida"
+
+msgid "app.stopped"
+msgstr "Flock está detenido"
 
 msgid "app.unexpected_answer_from_flock_error"
 msgstr "respuesta inesperada de Flock: {error}"
@@ -222,6 +231,9 @@ msgstr "Guardar"
 
 msgid "common.time.just_now"
 msgstr "ahora mismo"
+
+msgid "common.turn_flock_on_or_off"
+msgstr "Activar o desactivar Flock"
 
 msgid "common.uninstall"
 msgstr "Desinstalar"
@@ -759,6 +771,12 @@ msgstr "Requiere atención"
 msgid "menu.status.not_set_up"
 msgstr "Sin configurar"
 
+msgid "menu.status.stopped"
+msgstr "Detenido"
+
+msgid "menu.stop_flock"
+msgstr "Detener Flock"
+
 msgid "node.downloads_node_js_new_then"
 msgstr "Descarga Node.js {new} y después quita {old}. Los paquetes globales se conservan."
 
@@ -1138,7 +1156,7 @@ msgid "settings.pane.sites"
 msgstr "Sitios"
 
 msgid "settings.start_daemon_to_change"
-msgstr "Inicia el demonio para cambiar su configuración."
+msgstr "Inicia Flock para cambiar su configuración."
 
 msgid "setup.as_soon_as_flock_can"
 msgid_plural "setup.as_soon_as_flock_can"
@@ -1291,8 +1309,14 @@ msgstr "Añadir un proxy"
 msgid "sites.add_site"
 msgstr "Añadir sitio…"
 
+msgid "sites.add_site_help"
+msgstr "Flock lo sirve como {domain}, o como un dominio de tu elección, por ejemplo {example}."
+
 msgid "sites.add_site_linux"
 msgstr "Añadir sitio"
+
+msgid "sites.add_site_title"
+msgstr "Añadir {folder}"
 
 msgid "sites.add_to_composer_json"
 msgstr "Añadir a composer.json"
@@ -1371,6 +1395,9 @@ msgstr "Predeterminada ({tool} {version})"
 
 msgid "sites.dev_server"
 msgstr "Servidor de desarrollo"
+
+msgid "sites.dev_server_footnote_rust"
+msgstr "Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits."
 
 msgid "sites.document_root"
 msgstr "Raíz de documentos"

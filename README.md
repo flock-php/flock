@@ -166,6 +166,20 @@ We also maintain open-source packages for the Laravel and Filament community, su
 
 Need something built? [Get in touch](https://guava.cz/en).
 
+<div align="center">
+  <h2>Sponsors</h2>
+  <br />
+  <a href="https://coderabbit.link/flock">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/art/sponsors/coderabbit-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset=".github/art/sponsors/coderabbit-light.svg" />
+      <img src=".github/art/sponsors/coderabbit-light.svg" alt="CodeRabbit" width="360" />
+    </picture>
+  </a>
+  <br />
+  <p>Code reviews powered by CodeRabbit</p>
+</div>
+
 ## Credits
 
 - [Guava](https://guava.cz/en)

@@ -41,7 +41,7 @@
             </StackPanel>
             <settings:OutputPanel DataContext="{Binding OutputPanel}" />
             <TextBlock Style="{StaticResource DetailNoteStyle}"
-                       Text="{l:Loc Key=Sites_DevServerFootnote}" />
+                       Text="{Binding Footnote}" />
         </StackPanel>
     </StackPanel>
 </UserControl>

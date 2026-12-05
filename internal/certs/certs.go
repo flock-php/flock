@@ -145,8 +145,10 @@ func (ca *CA) create(tld string) error {
 	return nil
 }
 
-// SiteCert returns cert/key paths for domain (covering domain and *.domain),
-// issuing a new one when missing, expiring soon, or signed by a different CA.
+// SiteCert returns cert/key paths for domain (covering domain and *.domain, and localhost: a
+// project's Vite dev server is handed the certificate, and may serve at https://localhost:5173
+// rather than at the site's name, as a Laravel for Rust or for Go app's does), issuing a new one when
+// missing, expiring soon, lacking one of the names or signed by a different CA.
 func (ca *CA) SiteCert(domain string) (certPath, keyPath string, err error) {
 	certPath, keyPath = SitePaths(ca.dir, domain)
 	dir := filepath.Dir(certPath)
@@ -166,7 +168,7 @@ func (ca *CA) SiteCert(domain string) (certPath, keyPath string, err error) {
 	tmpl := &x509.Certificate{
 		SerialNumber: randomSerial(),
 		Subject:      pkix.Name{CommonName: domain, Organization: []string{"Flock local development"}},
-		DNSNames:     []string{domain, "*." + domain},
+		DNSNames:     []string{domain, "*." + domain, "localhost"},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(leafValidity),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -202,7 +204,7 @@ func (ca *CA) leafIsCurrent(path, domain string) bool {
 	if err != nil {
 		return false
 	}
-	if time.Until(cert.NotAfter) < renewalWindow || !slices.Contains(cert.DNSNames, domain) {
+	if time.Until(cert.NotAfter) < renewalWindow || !slices.Contains(cert.DNSNames, domain) || !slices.Contains(cert.DNSNames, "localhost") {
 		return false
 	}
 	return cert.CheckSignatureFrom(ca.cert) == nil

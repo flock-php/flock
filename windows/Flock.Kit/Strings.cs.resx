@@ -154,6 +154,9 @@
     <data name="App_Conflict_Uses" xml:space="preserve">
         <value>používá {0}</value>
     </data>
+    <data name="App_CouldNotBeStopped" xml:space="preserve">
+        <value>Flock se nepodařilo zastavit</value>
+    </data>
     <data name="App_CouldNotOpen" xml:space="preserve">
         <value>Tuto položku se nepodařilo otevřít.</value>
     </data>
@@ -183,6 +186,9 @@
 
 Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
     </data>
+    <data name="App_CouldNotStop" xml:space="preserve">
+        <value>Flock se nepodařilo zastavit ({0}).</value>
+    </data>
     <data name="App_DidNotStart" xml:space="preserve">
         <value>Proces se nespustil.</value>
     </data>
@@ -200,6 +206,14 @@ Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="App_OutcomeUnknown" xml:space="preserve">
         <value>Spojení selhalo. Změna se možná provedla; před dalším pokusem obnovte její stav.</value>
+    </data>
+    <data name="App_QuitAnywayQuestion" xml:space="preserve">
+        <value>{0}
+
+Chcete aplikaci přesto ukončit? Flock poběží dál.</value>
+    </data>
+    <data name="App_Stopped" xml:space="preserve">
+        <value>Flock je zastavený</value>
     </data>
     <data name="App_Timeout" xml:space="preserve">
         <value>Flock na {0} {1} neodpověděl včas</value>
@@ -338,6 +352,9 @@ Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Common_TryAgain" xml:space="preserve">
         <value>Zkusit znovu</value>
+    </data>
+    <data name="Common_TurnFlockOnOrOff" xml:space="preserve">
+        <value>Zapnout nebo vypnout Flock</value>
     </data>
     <data name="Common_Uninstall" xml:space="preserve">
         <value>Odinstalovat</value>
@@ -927,8 +944,14 @@ Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
     <data name="Menu_Status_Running" xml:space="preserve">
         <value>Běží</value>
     </data>
+    <data name="Menu_Status_Stopped" xml:space="preserve">
+        <value>Zastaveno</value>
+    </data>
     <data name="Menu_Status_Updating" xml:space="preserve">
         <value>Aktualizuje se…</value>
+    </data>
+    <data name="Menu_StopFlock" xml:space="preserve">
+        <value>Zastavit Flock</value>
     </data>
     <data name="Menu_Stopped" xml:space="preserve">
         <value>zastaveno</value>
@@ -1405,7 +1428,7 @@ Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
         <value>Uložení předvoleb bylo zrušeno.</value>
     </data>
     <data name="Settings_StartDaemonToChange" xml:space="preserve">
-        <value>Pro změnu nastavení spusťte démona.</value>
+        <value>Pro změnu nastavení spusťte Flock.</value>
     </data>
     <data name="Settings_WindowTitle" xml:space="preserve">
         <value>Nastavení Flocku</value>
@@ -1580,6 +1603,18 @@ Podrobnosti najdete v %LocalAppData%\Flock\tray.log.</value>
     </data>
     <data name="Sites_AddSite" xml:space="preserve">
         <value>Přidat web…</value>
+    </data>
+    <data name="Sites_AddSiteDomain" xml:space="preserve">
+        <value>Doména</value>
+    </data>
+    <data name="Sites_AddSiteHelp" xml:space="preserve">
+        <value>Flock ho bude obsluhovat jako {0}, nebo jako doménu podle vašeho výběru, například {1}.</value>
+    </data>
+    <data name="Sites_AddSiteServedAs" xml:space="preserve">
+        <value>Flock ho bude obsluhovat jako {0}.</value>
+    </data>
+    <data name="Sites_AddSiteTitle" xml:space="preserve">
+        <value>Přidat {0}</value>
     </data>
     <data name="Sites_AddToComposer" xml:space="preserve">
         <value>Přidat do composer.json…</value>

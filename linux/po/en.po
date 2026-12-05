@@ -96,6 +96,10 @@ msgstr "Quit {app}"
 msgid "app.copy_database"
 msgstr "copy"
 
+#. Title of the question asked when quitting Flock couldn't stop it
+msgid "app.could_not_be_stopped"
+msgstr "Flock could not be stopped"
+
 #. {error}: why
 msgid "app.could_not_relaunch"
 msgstr "Could not relaunch Flock: {error}"
@@ -127,11 +131,19 @@ msgstr "Flock is not running"
 msgid "app.program_uses_ports"
 msgstr "{program} uses {ports}."
 
+#. Button: quit the app although Flock keeps running
+msgid "app.quit_anyway"
+msgstr "Quit Anyway"
+
 msgid "app.running_version"
 msgstr "Running · {version}"
 
 msgid "app.shared_database"
 msgstr "shared"
+
+#. Title where a window can't show its content because the user turned Flock off
+msgid "app.stopped"
+msgstr "Flock is stopped"
 
 msgid "app.unexpected_answer_from_flock_error"
 msgstr "unexpected answer from Flock: {error}"
@@ -231,6 +243,10 @@ msgstr "Save"
 
 msgid "common.time.just_now"
 msgstr "just now"
+
+#. Tooltip of the switch that stops or starts the daemon and its services
+msgid "common.turn_flock_on_or_off"
+msgstr "Turn Flock on or off"
 
 msgid "common.uninstall"
 msgstr "Uninstall"
@@ -791,6 +807,14 @@ msgstr "Needs attention"
 msgid "menu.status.not_set_up"
 msgstr "Not set up"
 
+#. Flock's state after the user turned it off (the switch, Quit or `flock stop`)
+msgid "menu.status.stopped"
+msgstr "Stopped"
+
+#. Stops the daemon and its services until Flock is started again
+msgid "menu.stop_flock"
+msgstr "Stop Flock"
+
 msgid "node.downloads_node_js_new_then"
 msgstr "Downloads Node.js {new}, then removes {old}. Global packages stay."
 
@@ -1190,7 +1214,7 @@ msgid "settings.pane.sites"
 msgstr "Sites"
 
 msgid "settings.start_daemon_to_change"
-msgstr "Start the daemon to change its settings."
+msgstr "Start Flock to change its settings."
 
 msgid "setup.as_soon_as_flock_can"
 msgid_plural "setup.as_soon_as_flock_can"
@@ -1346,8 +1370,16 @@ msgstr "Add a proxy"
 msgid "sites.add_site"
 msgstr "Add Site…"
 
+#. {domain}: the domain the folder gets by default, {example}: an example of another domain
+msgid "sites.add_site_help"
+msgstr "Flock serves it as {domain}, or as a domain of your choosing, like {example}."
+
 msgid "sites.add_site_linux"
 msgstr "Add Site"
+
+#. {folder}: the name of the chosen folder
+msgid "sites.add_site_title"
+msgstr "Add {folder}"
 
 msgid "sites.add_to_composer_json"
 msgstr "Add to composer.json"
@@ -1434,6 +1466,10 @@ msgstr "Default ({tool} {version})"
 #. Heading: a Node.js site's dev server
 msgid "sites.dev_server"
 msgstr "Dev server"
+
+#. A Rust or Go site's dev server; laravel dev is a command
+msgid "sites.dev_server_footnote_rust"
+msgstr "Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits."
 
 msgid "sites.document_root"
 msgstr "Document root"
@@ -1880,7 +1916,7 @@ msgstr "tenant1, a.b or {site}-2.{tld}"
 msgid "sites.tool_version_is_set_for"
 msgstr "{tool} {version} is set for this site on this machine (isolated)."
 
-#. A site's type: PHP or Node.js
+#. A site's type: PHP, Node.js, Rust or Go
 msgid "sites.type"
 msgstr "Type"
 

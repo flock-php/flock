@@ -10,12 +10,12 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="1">
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
                         <TextBlock Text="{l:Loc Key=Dumps_Capture}" />
                         <TextBlock Text="{l:Loc Key=Dumps_CaptureDescription}" Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <ToggleSwitch Grid.Column="1" MinWidth="0" IsOn="{Binding Capturing, Mode=TwoWay}" OnContent="" OffContent="" />
+                    <ToggleSwitch Grid.Column="1" MinWidth="0" IsOn="{Binding Capturing, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center" />
                 </Grid>
             </Border>
             <Border Style="{StaticResource CardStyle}">
@@ -23,7 +23,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=Dumps_Captured}" /><Button Grid.Column="1" Content="{l:Loc Key=Dumps_Open}" Click="OpenDumps" />
+                    <TextBlock Text="{l:Loc Key=Dumps_Captured}" VerticalAlignment="Center" /><Button Grid.Column="1" Content="{l:Loc Key=Dumps_Open}" Click="OpenDumps" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </StackPanel>
@@ -34,7 +34,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=Dumps_OpenFilesIn}" /><ComboBox x:Name="Editor" Grid.Column="1" MinWidth="160" SelectionChanged="EditorChanged" />
+                    <TextBlock Text="{l:Loc Key=Dumps_OpenFilesIn}" VerticalAlignment="Center" /><ComboBox x:Name="Editor" Grid.Column="1" MinWidth="160" SelectionChanged="EditorChanged" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </StackPanel>

@@ -92,6 +92,11 @@ extension Updater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         isChecking = false
     }
+
+    /// The app quits to start again as the new version: Flock keeps running meanwhile.
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        AppDelegate.keepsFlockRunning = true
+    }
 }
 
 extension Updater: @preconcurrency SPUStandardUserDriverDelegate {

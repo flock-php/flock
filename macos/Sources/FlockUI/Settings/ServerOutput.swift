@@ -69,7 +69,7 @@ struct ServerOutput: View {
 
 /// A Node.js site's (or worktree's) dev server: its state, Start, Stop and Restart, the command it
 /// runs, and its output.
-struct NodeDevServerSection: View {
+struct DevServerSection: View {
     @Environment(AppModel.self) private var model
     let site: Status.Site
 
@@ -80,7 +80,7 @@ struct NodeDevServerSection: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("sites.dev_server").font(.subheadline.weight(.semibold))
-                if let server = site.nodeServer {
+                if let server = site.devServer {
                     let state = Self.state(server)
                     row("general.status") {
                         VStack(alignment: .leading, spacing: 4) {
@@ -120,7 +120,7 @@ struct NodeDevServerSection: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let server = site.nodeServer {
+            if let server = site.devServer {
                 ServerOutput(log: server.log, live: server.state == .starting || server.state == .running)
             }
         }
@@ -137,7 +137,7 @@ struct NodeDevServerSection: View {
     }
 
     /// The dot and text of a dev server's state.
-    static func state(_ server: Status.SiteNodeServer) -> (color: Color, text: String) {
+    static func state(_ server: Status.SiteDevServer) -> (color: Color, text: String) {
         switch server.state {
         case .sleeping: (StateDot.stopped, String(localized: "sites.server.sleeping"))
         case .starting: (StateDot.busy, String(localized: "worktrees.job.starting"))
@@ -169,8 +169,8 @@ struct NodeDevServerSection: View {
 extension Status.Site {
     /// The dev server's dot and its state as help; nil for a PHP site.
     var stateDot: (color: Color, help: String)? {
-        guard isNode, let server = nodeServer else { return nil }
-        let state = NodeDevServerSection.state(server)
+        guard hasDevServer, let server = devServer else { return nil }
+        let state = DevServerSection.state(server)
         return (state.color, state.text)
     }
 

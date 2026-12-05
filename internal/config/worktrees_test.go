@@ -118,6 +118,63 @@ func TestAllSitesServesWorktreesUnderTheirSite(t *testing.T) {
 	}
 }
 
+func TestAWorktreeIsServedUnderItsSitesOwnDomain(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "filament")
+	addWorktree(t, repo, filepath.Join(t.TempDir(), "filament-auth"), "filament-auth", "ref: refs/heads/feature/auth")
+	addWorktree(t, repo, filepath.Join(t.TempDir(), "filament-auth-2"), "filament-auth-2", "ref: refs/heads/feature_auth")
+
+	cfg := Default()
+	site := Site{Path: repo}
+	if err := cfg.SetDomain(&site, "filament.ui-playground"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Upsert(site); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, domain := range map[string]string{
+		"feature-auth.filament-ui-playground":   "feature-auth.filament.ui-playground.test",
+		"feature-auth-2.filament-ui-playground": "feature-auth-2.filament.ui-playground.test",
+	} {
+		wt, ok := cfg.FindSite(name)
+		if !ok || cfg.Domain(wt) != domain {
+			t.Errorf("%s is served at %s, want %s (found: %v)", name, cfg.Domain(wt), domain, ok)
+		}
+	}
+}
+
+func TestAWorktreeLeavesAnotherSitesDomainAlone(t *testing.T) {
+	for parent, want := range map[string]string{
+		"app":      "feature-2.app.test",
+		"app.team": "feature-2.app.team.test",
+	} {
+		repo := filepath.Join(t.TempDir(), "app")
+		cfg := Default()
+		// The other site is linked first: once the worktree is there, SetDomain refuses its domain.
+		for path, domain := range map[string]string{repo: parent, filepath.Join(t.TempDir(), "other"): "feature." + parent} {
+			site := Site{Path: path}
+			if err := cfg.SetDomain(&site, domain); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Upsert(site); err != nil {
+				t.Fatal(err)
+			}
+		}
+		addWorktree(t, repo, filepath.Join(t.TempDir(), "app-feature"), "app-feature", "ref: refs/heads/feature")
+
+		served := map[string]string{} // domain → site
+		for _, s := range cfg.AllSites() {
+			if other, ok := served[cfg.Domain(s)]; ok {
+				t.Errorf("%s: %s and %s are both served at %s", parent, other, s.Name, cfg.Domain(s))
+			}
+			served[cfg.Domain(s)] = s.Name
+		}
+		if len(served) != 3 || served[want] == "" {
+			t.Errorf("%s: the worktree should be served at %s: %v", parent, want, served)
+		}
+	}
+}
+
 func TestAWorktreeWinsOverTheSameSubdomainOfItsSite(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "acme")
