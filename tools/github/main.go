@@ -55,14 +55,14 @@ func main() {
 		err = pr.Run(ctx, client, owner, repo, event, os.Stdout)
 	case "issue":
 		if os.Args[2] == "triage" {
-			err = issue.Triage(ctx, client, owner, repo, event)
+			err = issue.Triage(ctx, client, owner, repo, event, os.Stdout)
 		} else {
-			err = issue.Assignment(ctx, client, owner, repo, event)
+			err = issue.Assignment(ctx, client, owner, repo, event, os.Stdout)
 		}
 	case "merge":
-		err = merge.Run(ctx, client, owner, repo, event, os.Getenv("GITHUB_RUN_ID"))
+		err = merge.Run(ctx, client, owner, repo, event, os.Getenv("GITHUB_RUN_ID"), os.Stdout)
 	case "pr-review":
-		err = pr_review.Run(ctx, client, owner, repo, event, os.Getenv("PR_REVIEW_EVENT_PATH"))
+		err = pr_review.Run(ctx, client, owner, repo, event, os.Getenv("PR_REVIEW_EVENT_PATH"), os.Stdout)
 	}
 	if err != nil {
 		fail(err)

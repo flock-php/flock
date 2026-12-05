@@ -47,11 +47,18 @@ type change struct {
 // After those writes succeed, Run returns an error if any release-note commit has no merged PR.
 func Run(ctx context.Context, client *github.Client, owner, repo string, number, milestone int, out io.Writer) error {
 	current := &state{client: client, owner: owner, repo: repo, number: number, milestone: milestone, out: out}
+	current.status("Checking release PR #%d for milestone #%d.", number, milestone)
 	if err := current.collect(ctx); err != nil {
 		return err
 	}
 	current.plan()
 	return current.apply(ctx)
+}
+
+func (s *state) status(format string, args ...any) {
+	if s.out != nil {
+		_, _ = fmt.Fprintf(s.out, format+"\n", args...)
+	}
 }
 
 func (s *state) collect(ctx context.Context) error {
@@ -74,6 +81,7 @@ func (s *state) collect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.status("Release PR #%d: checking %d release-note commits against %q.", s.number, len(hashes), base+"..."+release.GetBase().GetSHA())
 	commits, err := releaseCommits(ctx, s.client, s.owner, s.repo, base, release.GetBase().GetSHA())
 	if err != nil {
 		return err
@@ -91,12 +99,19 @@ func (s *state) collect(ctx context.Context) error {
 				return fmt.Errorf("list PRs for commit %s: %w", hash, err)
 			}
 			for _, pull := range pulls {
-				if pull.GetMergedAt().IsZero() || !commits[pull.GetMergeCommitSHA()] ||
-					pull.GetBase().GetRef() != release.GetBase().GetRef() {
-					continue
+				switch {
+				case pull.GetMergedAt().IsZero():
+					s.status("Release-note commit %s: skipping PR #%d because it was not merged.", hash, pull.GetNumber())
+				case !commits[pull.GetMergeCommitSHA()]:
+					s.status("Release-note commit %s: skipping PR #%d because its merge commit is outside the release range.", hash, pull.GetNumber())
+				case pull.GetBase().GetRef() != release.GetBase().GetRef():
+					s.status("Release-note commit %s: skipping PR #%d because it targets %q instead of %q.",
+						hash, pull.GetNumber(), pull.GetBase().GetRef(), release.GetBase().GetRef())
+				default:
+					s.status("Release-note commit %s matched merged PR #%d.", hash, pull.GetNumber())
+					found = true
+					candidates[pull.GetNumber()] = pull
 				}
-				found = true
-				candidates[pull.GetNumber()] = pull
 			}
 			if response.NextPage == 0 {
 				break
@@ -104,6 +119,7 @@ func (s *state) collect(ctx context.Context) error {
 			opts.Page = response.NextPage
 		}
 		if !found {
+			s.status("No merged PR found for release-note commit %s", hash)
 			s.observed.unmatched = append(s.observed.unmatched, hash)
 		}
 	}
@@ -136,17 +152,27 @@ func (s *state) plan() {
 			}
 		}
 		if runtime {
+			s.status("PR #%d: selected because it changes a runtime path.", item.pull.GetNumber())
 			s.planPull(item.pull)
 			continue
 		}
+		s.status("Skipped non-runtime PR #%d", item.pull.GetNumber())
 		s.changes = append(s.changes, change{number: item.pull.GetNumber(), nonRuntime: true})
 	}
 }
 
 func (s *state) planPull(pull *github.PullRequest) {
+	already := pull.GetMilestone().GetNumber() == s.milestone
+	if already {
+		s.status("PR #%d already in milestone #%d", pull.GetNumber(), s.milestone)
+	} else if pull.GetNumber() == s.number {
+		s.status("Will add release PR #%d to milestone #%d.", pull.GetNumber(), s.milestone)
+	} else {
+		s.status("Will add runtime PR #%d to milestone #%d.", pull.GetNumber(), s.milestone)
+	}
 	s.changes = append(s.changes, change{
 		number:  pull.GetNumber(),
-		already: pull.GetMilestone().GetNumber() == s.milestone,
+		already: already,
 	})
 }
 
@@ -154,23 +180,17 @@ func (s *state) apply(ctx context.Context) error {
 	var unmatched []string
 	for _, change := range s.changes {
 		if change.unmatched != "" {
-			_, _ = fmt.Fprintf(s.out, "No merged PR found for release-note commit %s\n", change.unmatched)
 			unmatched = append(unmatched, change.unmatched)
 			continue
 		}
-		if change.nonRuntime {
-			_, _ = fmt.Fprintf(s.out, "Skipped non-runtime PR #%d\n", change.number)
-			continue
-		}
-		if change.already {
-			_, _ = fmt.Fprintf(s.out, "PR #%d already in milestone #%d\n", change.number, s.milestone)
+		if change.nonRuntime || change.already {
 			continue
 		}
 		_, _, err := s.client.Issues.Update(ctx, s.owner, s.repo, change.number, github.UpdateIssueRequest{Milestone: &s.milestone})
 		if err != nil {
 			return fmt.Errorf("set milestone on PR #%d: %w", change.number, err)
 		}
-		_, _ = fmt.Fprintf(s.out, "Added PR #%d to milestone #%d\n", change.number, s.milestone)
+		s.status("Added PR #%d to milestone #%d", change.number, s.milestone)
 	}
 	if len(unmatched) == 0 {
 		return nil

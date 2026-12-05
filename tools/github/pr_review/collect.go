@@ -21,19 +21,28 @@ func (s *state) collect(ctx context.Context) error {
 			return err
 		}
 		// The artifact names a review. It does not choose which pull request receives the label.
-		if number < 1 || number != s.event.review.number {
+		if number < 1 {
+			return nil
+		}
+		if number != s.event.review.number {
+			s.status("Ignoring review %d: signal PR #%d does not match resolved PR #%d.", s.event.review.reviewID, s.event.review.number, number)
 			return nil
 		}
 		s.event.number = number
 	}
 	pullRequest, _, err := s.client.PullRequests.Get(ctx, s.owner, s.repository, s.event.number)
 	if contribution.IsNotFound(err) {
+		s.status("Skipping review labels: PR #%d was not found.", s.event.number)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read pull request #%d: %w", s.event.number, err)
 	}
 	s.observed.pullRequest = contribution.PullRequestFromGitHub(pullRequest)
+	if s.observed.pullRequest == nil {
+		s.status("Skipping review labels: GitHub returned no pull request for #%d.", s.event.number)
+		return nil
+	}
 	s.observed.labels = make(labelSet, len(s.observed.pullRequest.Labels))
 	for _, label := range s.observed.pullRequest.Labels {
 		s.observed.labels[label.Name] = struct{}{}
@@ -47,10 +56,12 @@ func (s *state) collect(ctx context.Context) error {
 func (s *state) collectRequestedChanges(ctx context.Context, pullRequest *github.PullRequest) error {
 	if pullRequest == nil || pullRequest.GetState() != "open" || pullRequest.GetMerged() ||
 		pullRequest.GetBase().GetRef() != "main" || pullRequest.GetHead().GetSHA() == "" {
+		s.status("PR #%d: ignoring the review signal; it requires an open, unmerged PR targeting main with a head commit.", s.event.number)
 		return nil
 	}
 	review, _, err := s.client.PullRequests.GetReview(ctx, s.owner, s.repository, s.event.number, s.event.review.reviewID)
 	if contribution.IsNotFound(err) {
+		s.status("PR #%d: review %d was not found.", s.event.number, s.event.review.reviewID)
 		return nil
 	}
 	if err != nil {
@@ -61,16 +72,21 @@ func (s *state) collectRequestedChanges(ctx context.Context, pullRequest *github
 		!strings.EqualFold(review.GetState(), "changes_requested") ||
 		review.GetSubmittedAt().IsZero() || review.GetUser().GetLogin() == "" ||
 		review.GetCommitID() == "" {
+		s.status("PR #%d: ignoring review %d; GitHub did not return a matching, submitted changes-requested review with an author and commit.",
+			s.event.number, s.event.review.reviewID)
 		return nil
 	}
 	permission, _, err := s.client.Repositories.GetPermissionLevel(ctx, s.owner, s.repository, review.GetUser().GetLogin())
 	if contribution.IsNotFound(err) {
+		s.status("PR #%d: ignoring review %d; no repository role was found for @%s.", s.event.number, review.GetID(), review.GetUser().GetLogin())
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read repository role for review author @%s: %w", review.GetUser().GetLogin(), err)
 	}
 	if permission == nil || (permission.GetRoleName() != "admin" && permission.GetRoleName() != "maintain") {
+		s.status("PR #%d: ignoring review %d; @%s has role %q, and admin or maintain is required.",
+			s.event.number, review.GetID(), review.GetUser().GetLogin(), permission.GetRoleName())
 		return nil
 	}
 	superseded, err := s.hasLaterDecisiveReview(ctx, review)
@@ -88,6 +104,7 @@ func (s *state) collectRequestedChanges(ctx context.Context, pullRequest *github
 		return nil
 	}
 	s.observed.validMaintainerReview = true
+	s.status("PR #%d: accepted changes-requested review %d from @%s (%s).", s.event.number, review.GetID(), review.GetUser().GetLogin(), permission.GetRoleName())
 	return nil
 }
 
@@ -95,6 +112,7 @@ func (s *state) resolveWorkflowPullRequest(ctx context.Context) (int, error) {
 	if s.event.workflow.headOwner != "" && s.event.workflow.headBranch != "" {
 		return s.pullRequestForHead(ctx)
 	}
+	s.status("Workflow run %d: using PR #%d from the workflow payload.", s.event.workflow.runID, s.event.workflow.pullRequest)
 	return s.event.workflow.pullRequest, nil
 }
 
@@ -129,11 +147,15 @@ func (s *state) pullRequestForHead(ctx context.Context) (int, error) {
 		options.Page = response.NextPage
 	}
 	if len(matches) != 1 {
+		s.status("Ignoring workflow run %d: expected one open PR targeting main from %q, found %d.", s.event.workflow.runID, head, len(matches))
 		return 0, nil
 	}
 	if s.event.workflow.pullRequest > 0 && matches[0] != s.event.workflow.pullRequest {
+		s.status("Ignoring workflow run %d: head %q resolved to PR #%d, but the workflow names PR #%d.",
+			s.event.workflow.runID, head, matches[0], s.event.workflow.pullRequest)
 		return 0, nil
 	}
+	s.status("Workflow run %d: resolved head %q to PR #%d.", s.event.workflow.runID, head, matches[0])
 	return matches[0], nil
 }
 
@@ -152,6 +174,7 @@ func (s *state) hasLaterDecisiveReview(ctx context.Context, review *github.PullR
 			}
 			state := candidate.GetState()
 			if strings.EqualFold(state, "approved") || strings.EqualFold(state, "dismissed") {
+				s.status("PR #%d: ignoring review %d because later review %d is %q.", s.event.number, review.GetID(), candidate.GetID(), state)
 				return true, nil
 			}
 		}
@@ -184,6 +207,7 @@ func (s *state) hasLaterReviewRequest(ctx context.Context, submittedAt time.Time
 			}
 			requester := event.GetActor().GetLogin()
 			if bypass || (author != "" && strings.EqualFold(requester, author)) {
+				s.status("PR #%d: ignoring review %d because @%s requested another review afterward.", s.event.number, s.event.review.reviewID, requester)
 				return true, nil
 			}
 		}
