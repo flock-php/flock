@@ -436,6 +436,15 @@ func (c *Config) Upsert(site Site) error {
 	if _, ok := c.FindProxy(site.Name); ok {
 		return fmt.Errorf("%s is a proxy's name — remove it with `flock unproxy %s` first, or choose another name", site.Name, site.Name)
 	}
+	for _, s := range c.Sites {
+		// A parked directory with the same name is only a discovery: linking over
+		// it is the promotion to a linked site, and the parked folder stays parked.
+		// A linked site with the same name is a real collision — refusing keeps the
+		// first site from being silently overwritten by the second folder.
+		if s.Name == site.Name && !s.Parked && realPath(s.Path) != realPath(site.Path) {
+			return fmt.Errorf("%s is already linked to %s — unlink it first if you moved it, or link this folder under a different name", site.Name, s.Path)
+		}
+	}
 	for i, s := range c.Sites {
 		if s.Name == site.Name {
 			c.Sites[i] = site
