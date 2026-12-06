@@ -51,6 +51,9 @@ the site by default (worktrees.path in flock.yml), and waits until Flock has set
 			if site.IsWorktree() {
 				site, _ = s.cfg.FindSite(site.Parent)
 			}
+			if site.NoWorktrees {
+				return fmt.Errorf("worktree serving is off for %s — run `flock link --no-worktrees=false` in %s to enable it", site.Name, site.Path)
+			}
 			if path != "" {
 				if path, err = filepath.Abs(path); err != nil {
 					return err

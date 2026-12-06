@@ -298,7 +298,8 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			Reverb *bool   `json:"reverb"`
 			// Root is the document root on this machine, relative to the project ("" lets the
 			// project's .flockrc or detection decide again).
-			Root *string `json:"root"`
+			Root        *string `json:"root"`
+			NoWorktrees *bool   `json:"no_worktrees"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -359,6 +360,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					return invalid("Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", site.Path)
 				}
 				cfg.SetReverb(&site, *body.Reverb)
+			}
+			if body.NoWorktrees != nil {
+				site.NoWorktrees = *body.NoWorktrees
 			}
 			// A parked site becomes linked so its settings can be stored.
 			site.Parked = false
@@ -653,8 +657,9 @@ type SiteChange struct {
 	Node    *string `json:"node,omitempty"`
 	Server  *string `json:"server,omitempty"`
 	Worker  *string `json:"worker,omitempty"`
-	Reverb  *bool   `json:"reverb,omitempty"`
-	Root    *string `json:"root,omitempty"`
+	Reverb      *bool   `json:"reverb,omitempty"`
+	Root        *string `json:"root,omitempty"`
+	NoWorktrees *bool   `json:"no_worktrees,omitempty"`
 }
 
 // Config fetches config.json plus the installed versions.

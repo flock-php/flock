@@ -195,3 +195,32 @@ func TestAWorktreeWinsOverTheSameSubdomainOfItsSite(t *testing.T) {
 		t.Error("adding a worktree's domain as a subdomain must be refused")
 	}
 }
+
+func TestNoWorktreesSkipsAutomaticDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	muted := filepath.Join(dir, "muted")
+	addWorktree(t, muted, filepath.Join(dir, "muted-feat"), "muted-feat", "ref: refs/heads/feat/one")
+	addWorktree(t, muted, filepath.Join(dir, "muted-two"), "muted-two", "ref: refs/heads/feat/two")
+
+	active := filepath.Join(dir, "active")
+	addWorktree(t, active, filepath.Join(dir, "active-feat"), "active-feat", "ref: refs/heads/feat/one")
+
+	cfg := Default()
+	if err := cfg.Upsert(Site{Name: "muted", Path: muted, NoWorktrees: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Upsert(Site{Name: "active", Path: active}); err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, s := range cfg.AllSites() {
+		names = append(names, s.Name)
+	}
+	if got, want := strings.Join(names, " "), "active feat-one.active muted"; got != want {
+		t.Fatalf("sites = %q, want %q", got, want)
+	}
+	if _, ok := cfg.SiteForDir(filepath.Join(dir, "muted-feat")); ok {
+		t.Error("worktree of NoWorktrees site should not be served")
+	}
+}
