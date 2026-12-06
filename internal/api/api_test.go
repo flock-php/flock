@@ -780,6 +780,23 @@ func TestSiteGroupEndpoints(t *testing.T) {
 		t.Fatalf("group after linking = %q; want Work", site.Group)
 	}
 
+	// Linking again without group keeps it; an empty group clears it.
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"api"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link again: %d %s", resp.StatusCode, body)
+	}
+	if site, _ := b.config(t).FindSite("api"); site.Group != "Work" {
+		t.Fatalf("group after linking again without one = %q; want Work", site.Group)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"api","group":""}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link again with an empty group: %d %s", resp.StatusCode, body)
+	}
+	if site, _ := b.config(t).FindSite("api"); site.Group != "" {
+		t.Fatalf("group after linking again with an empty one = %q; want none", site.Group)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"api","group":"Work"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link back into Work: %d %s", resp.StatusCode, body)
+	}
+
 	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(second)+`,"name":"shop"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("link: %d %s", resp.StatusCode, body)
 	}

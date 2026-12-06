@@ -80,3 +80,18 @@ func TestProxyRowsKeepTheirColumnsWhenSitesAreGrouped(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteURLIncludesNonDefaultPorts(t *testing.T) {
+	cfg := config.Default()
+	cfg.Ports.HTTP, cfg.Ports.HTTPS = 8080, 8443
+	if got := siteURL(cfg, config.Site{Name: "shop", Path: "/code/shop"}); got != "http://shop.test:8080" {
+		t.Errorf("http = %q", got)
+	}
+	if got := siteURL(cfg, config.Site{Name: "shop", Path: "/code/shop", Secured: true}); got != "https://shop.test:8443" {
+		t.Errorf("https = %q", got)
+	}
+	cfg.Ports.HTTP, cfg.Ports.HTTPS = 80, 443
+	if got := siteURL(cfg, config.Site{Name: "shop", Path: "/code/shop", Secured: true}); got != "https://shop.test" {
+		t.Errorf("default port = %q", got)
+	}
+}

@@ -255,7 +255,8 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			Domain  string `json:"domain"`
 			PHP     string `json:"php"`
 			Secured bool   `json:"secured"`
-			Group   string `json:"group"`
+			// Group is a pointer: left out, a site linked again keeps its group; "" clears it.
+			Group *string `json:"group"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -280,8 +281,12 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					site.Domain = existing.Domain
 				}
 			}
-			if err := cfg.SetGroup(&site, body.Group); err != nil {
-				return invalid("%v", err)
+			if body.Group != nil {
+				if err := cfg.SetGroup(&site, *body.Group); err != nil {
+					return invalid("%v", err)
+				}
+			} else if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked {
+				site.Group = existing.Group // linked again, as with `flock link`
 			}
 			if err := cfg.Upsert(site); err != nil {
 				return invalid("%v", err)

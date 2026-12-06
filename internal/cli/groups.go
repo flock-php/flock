@@ -152,5 +152,13 @@ func siteURL(cfg *config.Config, site config.Site) string {
 	if site.Secured {
 		scheme = "https"
 	}
-	return scheme + "://" + cfg.Domain(site)
+	port := cfg.Ports.HTTP
+	if site.Secured {
+		port = cfg.Ports.HTTPS
+	}
+	suffix := ""
+	if (scheme == "http" && port != 80) || (scheme == "https" && port != 443) {
+		suffix = fmt.Sprintf(":%d", port)
+	}
+	return scheme + "://" + cfg.Domain(site) + suffix
 }
