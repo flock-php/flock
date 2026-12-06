@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -70,12 +71,16 @@ func assignGroup(cmd *cobra.Command, group string, args []string) error {
 	if err := s.cfg.SetGroup(&site, group); err != nil {
 		return err
 	}
-	site.Parked = false // a parked site becomes linked so the group can be stored
-	if err := s.cfg.Upsert(site); err != nil {
-		return err
-	}
-	if err := s.commit(cmd.Context(), cmd.ErrOrStderr()); err != nil {
-		return err
+	// Only a group is stored, so a parked site stays parked when its group is cleared; putting it
+	// in a group links it so the group can be stored.
+	if site.Group != "" || !site.Parked {
+		site.Parked = false
+		if err := s.cfg.Upsert(site); err != nil {
+			return err
+		}
+		if err := s.commit(cmd.Context(), cmd.ErrOrStderr()); err != nil {
+			return err
+		}
 	}
 	if site.Group == "" {
 		cmd.Printf("%s is in no group\n", site.Name)
@@ -95,6 +100,9 @@ func listGroups(cmd *cobra.Command, args []string) error {
 		group, err := s.cfg.NormalizeGroup(args[0])
 		if err != nil {
 			return err
+		}
+		if group == "" {
+			return fmt.Errorf("the group name is empty")
 		}
 		if len(s.cfg.SitesInGroup(group)) == 0 {
 			return fmt.Errorf("no site is in the group %q", args[0])
@@ -119,14 +127,20 @@ func writeGroups(out io.Writer, cfg *config.Config, only string) {
 	if only != "" {
 		groups = []string{only}
 	}
+	// The sites are discovered once and split by group, not once per group.
+	all := cfg.AllSites()
 	for _, g := range groups {
-		for _, site := range cfg.SitesInGroup(g) {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", g, site.Name, siteURL(cfg, site))
+		for _, site := range all {
+			if strings.EqualFold(site.Group, g) {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", g, site.Name, siteURL(cfg, site))
+			}
 		}
 	}
 	if only == "" {
-		for _, site := range cfg.SitesInGroup("") {
-			fmt.Fprintf(w, "-\t%s\t%s\n", site.Name, siteURL(cfg, site))
+		for _, site := range all {
+			if site.Group == "" {
+				fmt.Fprintf(w, "-\t%s\t%s\n", site.Name, siteURL(cfg, site))
+			}
 		}
 	}
 	w.Flush()

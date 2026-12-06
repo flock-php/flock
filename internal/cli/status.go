@@ -115,15 +115,19 @@ func newSitesCommand() *cobra.Command {
 			}
 
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			// The group column is there once a site is in a group.
+			st, err := s.client().Status(cmd.Context())
+			// The group column is there once a site is in a group: of the sites the daemon lists,
+			// or of the config while the daemon is down.
 			grouped := len(s.cfg.Groups()) > 0
+			if err == nil {
+				grouped = len(api.GroupSites(st.Sites)) > 0
+			}
 			header := "SITE\tPHP\tURL\tROOT\tPATH"
 			if grouped {
 				header = "SITE\tGROUP\tPHP\tURL\tROOT\tPATH"
 			}
 			fmt.Fprintln(w, header)
 
-			st, err := s.client().Status(cmd.Context())
 			if err == nil {
 				for _, site := range st.Sites {
 					url := site.URL
