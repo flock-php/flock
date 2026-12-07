@@ -31,14 +31,14 @@ func TestLinkNoWorktreesPersistsAndCanBeReenabled(t *testing.T) {
 		}
 	}
 
-	runLink("--no-worktrees")
+	runLink("--worktrees=false")
 	cfg, err := config.Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	site, ok := cfg.FindSite("myapp")
 	if !ok || !site.NoWorktrees {
-		t.Fatalf("after --no-worktrees: ok=%v site=%+v", ok, site)
+		t.Fatalf("after --worktrees=false: ok=%v site=%+v", ok, site)
 	}
 
 	// Re-linking without the flag keeps NoWorktrees.
@@ -49,18 +49,18 @@ func TestLinkNoWorktreesPersistsAndCanBeReenabled(t *testing.T) {
 	}
 	site, _ = cfg.FindSite("myapp")
 	if !site.NoWorktrees || !site.Secured {
-		t.Fatalf("re-linking without --no-worktrees: %+v", site)
+		t.Fatalf("re-linking without --worktrees: %+v", site)
 	}
 
-	// Explicitly passing --no-worktrees=false turns it back on.
-	runLink("--no-worktrees=false")
+	// Explicitly passing --worktrees=true turns it back on.
+	runLink("--worktrees=true")
 	cfg, err = config.Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	site, _ = cfg.FindSite("myapp")
 	if site.NoWorktrees {
-		t.Fatalf("after --no-worktrees=false: %+v", site)
+		t.Fatalf("after --worktrees=true: %+v", site)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestWorktreeAddRefusesWhenNoWorktreesIsSet(t *testing.T) {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "worktree serving is off") {
-		t.Fatalf("err = %v, want 'worktree serving is off'", err)
+	if err == nil || !strings.Contains(err.Error(), "worktree serving is off") || !strings.Contains(err.Error(), "flock link myapp --worktrees=true") {
+		t.Fatalf("err = %v, want 'worktree serving is off' with recovery command", err)
 	}
 }

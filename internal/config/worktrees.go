@@ -158,9 +158,6 @@ func (c *Config) worktreeSites(byName map[string]Site) {
 
 	var byPath map[string]string // real path → site name, built once a site has worktrees
 	for _, parent := range parents {
-		if parent.NoWorktrees {
-			continue
-		}
 		for _, wt := range Worktrees(parent.Path) {
 			if byPath == nil {
 				byPath = map[string]string{}
@@ -173,6 +170,9 @@ func (c *Config) worktreeSites(byName map[string]Site) {
 					continue
 				}
 				delete(byName, owner)
+			}
+			if parent.NoWorktrees {
+				continue
 			}
 
 			slug := WorktreeSlug(wt.Branch)

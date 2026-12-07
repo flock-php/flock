@@ -37,7 +37,8 @@ func siteArg(s *state, args []string) (config.Site, error) {
 
 func newLinkCommand() *cobra.Command {
 	var phpVersion, domain string
-	var secure, noWorktrees bool
+	var secure bool
+	worktrees := true
 
 	cmd := &cobra.Command{
 		Use:   "link [name]",
@@ -64,7 +65,7 @@ func newLinkCommand() *cobra.Command {
 				name = config.SiteName(args[0])
 			}
 
-			site := config.Site{Name: name, Path: cwd, PHP: phpVersion, Secured: secure, NoWorktrees: noWorktrees}
+			site := config.Site{Name: name, Path: cwd, PHP: phpVersion, Secured: secure, NoWorktrees: !worktrees}
 			if domain != "" {
 				if len(args) > 0 {
 					return fmt.Errorf("give a name or --domain, not both: the domain names the site")
@@ -90,7 +91,7 @@ func newLinkCommand() *cobra.Command {
 				if !cmd.Flags().Changed("secure") {
 					site.Secured = existing.Secured
 				}
-				if !cmd.Flags().Changed("no-worktrees") {
+				if !cmd.Flags().Changed("worktrees") {
 					site.NoWorktrees = existing.NoWorktrees
 				}
 			}
@@ -120,7 +121,7 @@ func newLinkCommand() *cobra.Command {
 	cmd.Flags().StringVar(&phpVersion, "php", "", "PHP version for this site (default: the global default)")
 	cmd.Flags().BoolVar(&secure, "secure", false, "serve over HTTPS")
 	cmd.Flags().StringVar(&domain, "domain", "", "serve the site as this domain, e.g. filament.ui-playground (the .test is optional)")
-	cmd.Flags().BoolVar(&noWorktrees, "no-worktrees", false, "do not automatically discover and serve git worktrees of this site")
+	cmd.Flags().BoolVar(&worktrees, "worktrees", true, "automatically discover and serve git worktrees of this site (use --worktrees=false to opt out)")
 
 	return cmd
 }
