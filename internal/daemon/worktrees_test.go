@@ -51,9 +51,9 @@ func TestSyncWorktreesPreservesExistingOptedOutWorktreeEntry(t *testing.T) {
 		root:      root,
 		cfg:       cfg,
 		worktrees: worktree.NewManager(root),
-		gone:      map[string]bool{},
+		gone:      map[string]bool{filepath.Clean(goneWT): true},
 	}
-	// Pre-mark goneWT as not forgetting yet; syncWorktrees should NOT mark existingWT as forgetting.
+	// Keep the missing worktree from starting a cleanup goroutine during this test.
 	d.syncWorktrees(cfg)
 
 	d.pendingMu.Lock()

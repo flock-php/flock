@@ -279,7 +279,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					site.Domain = existing.Domain
 				}
 			}
-			if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked && existing.Path == site.Path {
+			if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked {
 				site.NoWorktrees = existing.NoWorktrees
 			}
 			if err := cfg.Upsert(site); err != nil {

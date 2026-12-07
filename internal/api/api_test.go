@@ -379,6 +379,25 @@ func TestSiteAndParkedEndpoints(t *testing.T) {
 	}
 }
 
+func TestRelinkPreservesNoWorktreesWhenPathChanges(t *testing.T) {
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+	first, second := t.TempDir(), t.TempDir()
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "PATCH", srv.URL+"/v1/sites/app", "", `{"no_worktrees":true}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(second)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("relink: %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("app"); !ok || site.Path != second || !site.NoWorktrees {
+		t.Fatalf("relinked site lost setting: %+v", site)
+	}
+}
+
 func TestServiceStartStopAndPorts(t *testing.T) {
 	b := &fakeBackend{root: t.TempDir()}
 	srv := serve(t, b, "")
