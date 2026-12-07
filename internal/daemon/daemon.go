@@ -461,7 +461,8 @@ func (d *daemon) projectFiles() string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	for _, site := range cfg.AllSites() {
-		fmt.Fprintf(&b, "site %s %s reverb=%t\n", site.Name, site.Path, reverb.Installed(project.AppDir(&site)))
+		appDir := project.AppDir(&site)
+		fmt.Fprintf(&b, "site %s %s app=%s reverb=%t\n", site.Name, site.Path, appDir, reverb.Installed(appDir))
 		for _, file := range project.Files(site.Path) {
 			if seen[file] {
 				continue

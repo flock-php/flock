@@ -186,3 +186,29 @@ func TestReverbSiteRunsInSubfolderAppWhenRootPointsToIt(t *testing.T) {
 		t.Errorf("spec.Dir = %q, want %q", spec.Dir, backend)
 	}
 }
+
+func TestProjectFilesFingerprintChangesWhenReverbAppDirChanges(t *testing.T) {
+	cfg := config.Default()
+	mono := t.TempDir()
+	backend := filepath.Join(mono, "backend")
+	for _, dir := range []string{mono, backend} {
+		for _, file := range []string{"artisan", filepath.Join("vendor", "laravel", "reverb", "composer.json")} {
+			_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(backend, "public"), 0o755)
+	cfg.Upsert(config.Site{Name: "mono", Path: mono, Root: "backend/public", Reverb: true})
+
+	d := &daemon{cfg: cfg}
+	before := d.projectFiles()
+	if err := os.Remove(filepath.Join(mono, "artisan")); err != nil {
+		t.Fatal(err)
+	}
+	after := d.projectFiles()
+	if before == after {
+		t.Fatalf("fingerprint unchanged after removing root artisan:\n%s", after)
+	}
+}
