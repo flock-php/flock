@@ -863,10 +863,11 @@ func (d *daemon) reload() error {
 	d.dev.keep(devs.specs, devs.ports, devs.types)
 
 	// Proxied names pass every request to their own server. A site's name wins over a proxy's: they
-	// can only clash through a parked directory or a config edited by hand.
+	// can only clash through a parked directory or a config edited by hand. Names are kept lowercased,
+	// as DNS compares them, so a hand-edited RustFS.test still owns rustfs.test.
 	taken := map[string]bool{}
 	for _, name := range domains {
-		taken[name] = true
+		taken[strings.ToLower(name)] = true
 	}
 	var proxies []api.ProxyStatus
 	commands := map[string]bool{}
@@ -882,7 +883,7 @@ func (d *daemon) reload() error {
 				keep[spec.Name] = true
 			}
 		}
-		if taken[domain] {
+		if taken[strings.ToLower(domain)] {
 			status.Problem = domain + " is served by a site of the same name"
 			proxies = append(proxies, status)
 			continue
@@ -896,7 +897,7 @@ func (d *daemon) reload() error {
 			}
 		}
 		status.URL = scheme + "://" + domain + portSuffix(scheme, cfg)
-		taken[domain] = true
+		taken[strings.ToLower(domain)] = true
 		webSites = append(webSites, ws)
 		domains = append(domains, domain)
 		proxies = append(proxies, status)
@@ -914,7 +915,7 @@ func (d *daemon) reload() error {
 			}
 			for _, h := range k.Hosts {
 				domain := h.Name + "." + cfg.TLD
-				if taken[domain] {
+				if taken[strings.ToLower(domain)] {
 					warnings = append(warnings, fmt.Sprintf("%s: %s is served by a site or proxy of the same name, so %s is reached on 127.0.0.1", k.ID, domain, k.Name))
 					continue
 				}
@@ -926,7 +927,7 @@ func (d *daemon) reload() error {
 					origins[k.ID] = map[int]string{}
 				}
 				origins[k.ID][h.Offset] = "https://" + domain + portSuffix("https", cfg)
-				taken[domain] = true
+				taken[strings.ToLower(domain)] = true
 				webSites = append(webSites, ws)
 				domains = append(domains, domain)
 			}

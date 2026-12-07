@@ -143,6 +143,35 @@ func TestAProxyKeepsItsNameFromRustFS(t *testing.T) {
 	}
 }
 
+// A name written in other letters by hand is the same name: DNS doesn't tell them apart.
+func TestANameInOtherLettersKeepsItFromRustFS(t *testing.T) {
+	s3, dev := upstream(t), upstream(t)
+	root, _ := testRoot(t, func(c *config.Config) {
+		installRustFS(t, c, s3.URL)
+		c.Proxies = []config.Proxy{{Name: "RustFS", Upstream: dev.URL}}
+	})
+	client := startDaemon(t, root)
+
+	port := strings.TrimPrefix(s3.URL, "http://127.0.0.1:")
+	if env := service(t, client, "rustfs").Env; !strings.Contains(env, "\nAWS_ENDPOINT=http://127.0.0.1:"+port+"\n") {
+		t.Errorf("env: %q", env)
+	}
+	status, err := client.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Proxies) != 1 || status.Proxies[0].Problem != "" {
+		t.Fatalf("proxies: %+v", status.Proxies)
+	}
+	warned := false
+	for _, w := range status.Warnings {
+		warned = warned || strings.HasPrefix(w, "rustfs: rustfs.test is served by a site or proxy")
+	}
+	if !warned {
+		t.Errorf("no warning about the name in %q", status.Warnings)
+	}
+}
+
 func TestRustFSKeepsLoopbackUntilTheWebServerStarts(t *testing.T) {
 	retryInterval = 100 * time.Millisecond
 	t.Cleanup(func() { retryInterval = 15 * time.Second })
