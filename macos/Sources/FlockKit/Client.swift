@@ -12,6 +12,9 @@ public enum FlockPaths {
 
     public static var apiJSON: URL { root.appendingPathComponent("api.json") }
     public static var flockBinary: URL { root.appendingPathComponent("bin/flock") }
+    /// Exists while the user has Flock stopped (`flock stop`, the panel's switch, Quit): a daemon
+    /// that doesn't answer is then off, not broken.
+    public static var stopped: URL { root.appendingPathComponent("stopped") }
 }
 
 /// Contents of api.json, written by the daemon.
@@ -22,11 +25,13 @@ public struct APIConfig: Decodable, Sendable, Equatable {
 
 public enum FlockError: LocalizedError, Equatable {
     case notRunning
+    case outcomeUnknown
     case server(status: Int, message: String)
 
     public var errorDescription: String? {
         switch self {
         case .notRunning: String(localized: "app.not_running")
+        case .outcomeUnknown: String(localized: "app.outcome_unknown")
         case let .server(status, message): message.isEmpty ? String(localized: "app.http_status \(String(status))") : message
         }
     }
@@ -55,6 +60,7 @@ public actor FlockClient {
     static let mcpChangeTimeout: TimeInterval = 30
     /// Adding Flock's Boost guideline runs `php artisan boost:update`, which boots the app.
     static let boostTimeout: TimeInterval = 120
+    /// Creating an app may download and extract an archive like WordPress (the Go CLI allows 2 minutes).
 
     public init(configPath: URL = FlockPaths.apiJSON) {
         self.init(configPath: configPath, configuration: .ephemeral)
@@ -105,10 +111,34 @@ public actor FlockClient {
         try await decode([Service]?.self, "PATCH", "/v1/services/\(escape(id))", body: try JSONEncoder().encode(["port": port])) ?? []
     }
 
-    /// Links a directory as a site (name defaults to the directory name on the daemon side).
-    public func linkSite(path: String, name: String? = nil, php: String? = nil, secured: Bool = false) async throws -> Status {
-        struct Body: Encodable { var path: String; var name: String?; var php: String?; var secured: Bool }
-        return try await decode(Status.self, "POST", "/v1/sites", body: try JSONEncoder().encode(Body(path: path, name: name, php: php, secured: secured)))
+    /// Links a directory as a site (name defaults to the directory name on the daemon side). A domain
+    /// ("filament.ui-playground") serves it as that domain instead, and names the site after it.
+    public func linkSite(path: String, name: String? = nil, domain: String? = nil, php: String? = nil, secured: Bool = false) async throws -> Status {
+        struct Body: Encodable { var path: String; var name: String?; var domain: String?; var php: String?; var secured: Bool }
+        return try await decode(Status.self, "POST", "/v1/sites", body: try JSONEncoder().encode(Body(path: path, name: name, domain: domain, php: php, secured: secured)))
+    }
+
+    /// The templates New App offers.
+    public func appTemplates() async throws -> [AppTemplate] {
+        struct Response: Decodable { var templates: [AppTemplate]? }
+        return try await decode(Response.self, "GET", "/v1/apps/templates").templates ?? []
+    }
+
+    /// Starts the creation of an app from a template, which the daemon then runs: it answers with
+    /// the creation running, and what is wrong with the request right away. It is followed with
+    /// appJob. A request whose answer is lost isn't sent again, as it may have started.
+    public func createApp(_ req: CreateAppRequest) async throws -> AppJob {
+        try await decode(AppJob.self, "POST", "/v1/apps", body: try JSONEncoder().encode(req), retryOnTransportError: false)
+    }
+
+    /// The creation of the app whose site has a name.
+    public func appJob(_ name: String) async throws -> AppJob {
+        try await decode(AppJob.self, "GET", "/v1/apps/\(escape(name))")
+    }
+
+    /// Cancels a running creation: the daemon removes what it made.
+    public func cancelApp(_ name: String) async throws {
+        _ = try await send("DELETE", "/v1/apps/\(escape(name))")
     }
 
     public func updateSite(_ name: String, _ change: SiteChange) async throws -> Status {
@@ -608,18 +638,24 @@ public actor FlockClient {
 
     // MARK: Transport
 
-    private func decode<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval? = nil) async throws -> T {
-        let data = try await send(method, path, query: query, body: body, timeout: timeout)
+    private func decode<T: Decodable>(_ type: T.Type, _ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval? = nil, retryOnTransportError: Bool = true) async throws -> T {
+        let data = try await send(method, path, query: query, body: body, timeout: timeout, retryOnTransportError: retryOnTransportError)
         return try FlockJSON.decoder().decode(T.self, from: data)
     }
 
     /// Sends a request; on a connection failure it re-reads api.json once and retries,
     /// because a restarted daemon may listen on a new port with a new token.
-    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval? = nil) async throws -> Data {
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval? = nil, retryOnTransportError: Bool = true) async throws -> Data {
         do {
             return try await attempt(method, path, query: query, body: body, timeout: timeout, config: try loadConfig(force: false))
-        } catch let error as URLError where error.code != .timedOut && error.code != .cancelled {
+        } catch let error as URLError where error.code != .cancelled {
             config = nil
+            guard retryOnTransportError else {
+                throw FlockError.outcomeUnknown
+            }
+            if error.code == .timedOut {
+                throw error
+            }
             do {
                 return try await attempt(method, path, query: query, body: body, timeout: timeout, config: try loadConfig(force: true))
             } catch is URLError {
@@ -627,7 +663,12 @@ public actor FlockClient {
             }
         } catch FlockError.server(401, _) {
             config = nil
-            return try await attempt(method, path, query: query, body: body, timeout: timeout, config: try loadConfig(force: true))
+            do {
+                return try await attempt(method, path, query: query, body: body, timeout: timeout, config: try loadConfig(force: true))
+            } catch let error as URLError where !retryOnTransportError && error.code != .cancelled {
+                config = nil
+                throw FlockError.outcomeUnknown
+            }
         }
     }
 

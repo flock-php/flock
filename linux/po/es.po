@@ -94,6 +94,9 @@ msgstr "Cierra {app}"
 msgid "app.copy_database"
 msgstr "copia"
 
+msgid "app.could_not_be_stopped"
+msgstr "No se pudo detener Flock"
+
 msgid "app.could_not_relaunch"
 msgstr "No se pudo volver a abrir Flock: {error}"
 
@@ -120,14 +123,23 @@ msgstr "Requiere atención · {version}"
 msgid "app.not_running"
 msgstr "Flock no está en ejecución"
 
+msgid "app.outcome_unknown"
+msgstr "La conexión falló. Es posible que el cambio se haya completado; actualiza su estado antes de volver a intentarlo."
+
 msgid "app.program_uses_ports"
 msgstr "{program} usa {ports}."
+
+msgid "app.quit_anyway"
+msgstr "Salir de todos modos"
 
 msgid "app.running_version"
 msgstr "En ejecución · {version}"
 
 msgid "app.shared_database"
 msgstr "compartida"
+
+msgid "app.stopped"
+msgstr "Flock está detenido"
 
 msgid "app.unexpected_answer_from_flock_error"
 msgstr "respuesta inesperada de Flock: {error}"
@@ -222,6 +234,9 @@ msgstr "Guardar"
 
 msgid "common.time.just_now"
 msgstr "ahora mismo"
+
+msgid "common.turn_flock_on_or_off"
+msgstr "Activar o desactivar Flock"
 
 msgid "common.uninstall"
 msgstr "Desinstalar"
@@ -759,6 +774,12 @@ msgstr "Requiere atención"
 msgid "menu.status.not_set_up"
 msgstr "Sin configurar"
 
+msgid "menu.status.stopped"
+msgstr "Detenido"
+
+msgid "menu.stop_flock"
+msgstr "Detener Flock"
+
 msgid "node.downloads_node_js_new_then"
 msgstr "Descarga Node.js {new} y después quita {old}. Los paquetes globales se conservan."
 
@@ -1138,7 +1159,7 @@ msgid "settings.pane.sites"
 msgstr "Sitios"
 
 msgid "settings.start_daemon_to_change"
-msgstr "Inicia el demonio para cambiar su configuración."
+msgstr "Inicia Flock para cambiar su configuración."
 
 msgid "setup.as_soon_as_flock_can"
 msgid_plural "setup.as_soon_as_flock_can"
@@ -1291,8 +1312,14 @@ msgstr "Añadir un proxy"
 msgid "sites.add_site"
 msgstr "Añadir sitio…"
 
+msgid "sites.add_site_help"
+msgstr "Flock lo sirve como {domain}, o como un dominio de tu elección, por ejemplo {example}."
+
 msgid "sites.add_site_linux"
 msgstr "Añadir sitio"
+
+msgid "sites.add_site_title"
+msgstr "Añadir {folder}"
 
 msgid "sites.add_to_composer_json"
 msgstr "Añadir a composer.json"
@@ -1371,6 +1398,9 @@ msgstr "Predeterminada ({tool} {version})"
 
 msgid "sites.dev_server"
 msgstr "Servidor de desarrollo"
+
+msgid "sites.dev_server_footnote_rust"
+msgstr "Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits."
 
 msgid "sites.document_root"
 msgstr "Raíz de documentos"
@@ -1459,6 +1489,57 @@ msgid "sites.n_worktrees"
 msgid_plural "sites.n_worktrees"
 msgstr[0] "{n} worktree"
 msgstr[1] "{n} worktrees"
+
+msgid "sites.new_app"
+msgstr "Nueva app…"
+
+msgid "sites.new_app_browse"
+msgstr "Examinar…"
+
+msgid "sites.new_app_create"
+msgstr "Crear"
+
+msgid "sites.new_app_creating"
+msgstr "Creando la aplicación…"
+
+msgid "sites.new_app_db_service"
+msgstr "Servicio de base de datos"
+
+msgid "sites.new_app_db_service_auto"
+msgstr "Automático (MySQL o MariaDB)"
+
+msgid "sites.new_app_downloads"
+msgstr "La primera aplicación de este tipo también descarga {name}, lo que tarda unos minutos."
+
+msgid "sites.new_app_folder"
+msgstr "Carpeta"
+
+msgid "sites.new_app_hint_requires_db"
+msgstr "Esta plantilla requiere que MySQL o MariaDB esté en ejecución (inicia uno en Servicios)."
+
+msgid "sites.new_app_https"
+msgstr "Servir mediante HTTPS"
+
+msgid "sites.new_app_load_error"
+msgstr "No se pudieron cargar las plantillas"
+
+msgid "sites.new_app_name"
+msgstr "Nombre"
+
+msgid "sites.new_app_parent_folder"
+msgstr "Carpeta principal"
+
+msgid "sites.new_app_preview_hint"
+msgstr "Elige un nombre y una carpeta para servir en {scheme}://<name>.{tld}."
+
+msgid "sites.new_app_template"
+msgstr "Plantilla"
+
+msgid "sites.new_app_title"
+msgstr "Nueva aplicación"
+
+msgid "sites.new_app_tooltip"
+msgstr "Crea un nuevo proyecto desde una plantilla y vincúlalo como un sitio"
 
 msgid "sites.no_public_www_web_or"
 msgstr "No se encontró public/, www/, web/ ni webroot/ con un index.php, así que Flock muestra una página en lugar del sitio. Elige la carpeta con el index.php de la app."

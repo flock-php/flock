@@ -13,6 +13,7 @@ use crate::paths;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     NotRunning,
+    OutcomeUnknown,
     Server { status: u16, message: String },
 }
 
@@ -20,6 +21,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::NotRunning => f.write_str(tr!("app.not_running")),
+            Error::OutcomeUnknown => f.write_str(tr!("app.outcome_unknown")),
             Error::Server { status, message } if message.is_empty() => f.write_str(&tr!("app.http_status", status = status)),
             Error::Server { message, .. } => write!(f, "{message}"),
         }
@@ -44,6 +46,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Registering with Claude Code runs its CLI.
 const MCP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Creating an app may download and extract an archive like WordPress (the Go CLI allows 2 minutes).
 /// Downloads that answer when they are done (Node.js, PostgreSQL): 10 minutes.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -246,8 +249,37 @@ impl Client {
     }
 
     /// Serves a folder as a site (`flock link`); the daemon names it after the folder.
-    pub fn link_site(&self, path: &str) -> Result<Status, Error> {
-        self.request("POST", "/v1/sites", Some(&serde_json::json!({ "path": path, "secured": false })), DEFAULT_TIMEOUT)
+    /// Links a folder as a site, served as `domain` ("filament.ui-playground") when it's not empty,
+    /// otherwise as <folder>.test.
+    pub fn link_site(&self, path: &str, domain: &str) -> Result<Status, Error> {
+        self.request("POST", "/v1/sites", Some(&serde_json::json!({ "path": path, "domain": domain, "secured": false })), DEFAULT_TIMEOUT)
+    }
+
+    /// The templates New App offers.
+    pub fn app_templates(&self) -> Result<Vec<AppTemplate>, Error> {
+        self.request::<_, AppTemplatesResponse>("GET", "/v1/apps/templates", None::<&()>, DEFAULT_TIMEOUT)
+            .map(|r| r.templates.unwrap_or_default())
+    }
+
+    /// Starts the creation of an app from a template, which the daemon then runs: it answers with
+    /// the creation running, and what is wrong with the request right away. It is followed with
+    /// app_job. A request whose answer is lost may have started.
+    pub fn create_app(&self, req: &CreateAppRequest) -> Result<AppJob, Error> {
+        let had_config = paths::api_json().is_file();
+        match self.request("POST", "/v1/apps", Some(req), CHANGE_TIMEOUT) {
+            Err(Error::NotRunning) if had_config => Err(Error::OutcomeUnknown),
+            other => other,
+        }
+    }
+
+    /// The creation of the app whose site has a name.
+    pub fn app_job(&self, name: &str) -> Result<AppJob, Error> {
+        self.request("GET", &format!("/v1/apps/{}", escape(name)), None::<&()>, DEFAULT_TIMEOUT)
+    }
+
+    /// Cancels a running creation: the daemon removes what it made.
+    pub fn cancel_app(&self, name: &str) -> Result<(), Error> {
+        self.send("DELETE", &format!("/v1/apps/{}", escape(name)), None::<&()>, DEFAULT_TIMEOUT).map(|_| ())
     }
 
     pub fn update_site(&self, name: &str, change: &SiteChange) -> Result<Status, Error> {
@@ -644,6 +676,18 @@ pub struct SettingsChange {
     pub default_node: Option<String>,
 }
 
+/// A type a site can be, as the daemon lists them (api.SiteType).
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct SiteTypeInfo {
+    /// What SiteStatus.kind and SiteChange.kind hold: "go".
+    pub key: String,
+    /// How it is shown: "Go".
+    pub name: String,
+    /// A site of the type is served by a dev server Flock runs.
+    pub dev_server: bool,
+}
+
 /// GET /v1/status (api.Status).
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -666,6 +710,8 @@ pub struct Status {
     pub xdebug: bool,
     pub xdebug_breakpoints: bool,
     pub sites: Vec<SiteStatus>,
+    /// The types a site can be, in the order they are offered.
+    pub site_types: Vec<SiteTypeInfo>,
     /// Names served by a server of their own, e.g. a dev server on a port (`flock proxy`); an
     /// older daemon sends none.
     pub proxies: Vec<ProxyStatus>,
@@ -1184,20 +1230,22 @@ pub struct SiteStatus {
     /// Reverb installed.
     pub reverb: Option<SiteReverb>,
     pub reverb_available: bool,
-    /// php or node; older daemons send none, which means php.
+    /// The key of the site's type (php, node, rust, go: see Status.site_types).
     #[serde(rename = "type")]
     pub kind: String,
-    /// A Node.js site's dev server.
-    pub node_server: Option<SiteNodeServer>,
+    /// How the type is shown: "Node.js".
+    pub type_name: String,
+    /// The dev server of a site whose type has one (a Node.js, Rust or Go app).
+    pub dev_server: Option<SiteDevServer>,
     /// "", missing, current, outdated or custom.
     pub boost: String,
     pub share: Option<ShareStatus>,
 }
 
 impl SiteStatus {
-    /// A Node.js app whose dev server Flock runs, rather than a PHP site.
-    pub fn is_node(&self) -> bool {
-        self.kind == "node"
+    /// An app whose dev server Flock runs, rather than a PHP site.
+    pub fn has_dev_server(&self) -> bool {
+        self.dev_server.is_some()
     }
 
     pub fn shared(&self) -> bool {
@@ -1314,10 +1362,13 @@ impl SiteReverb {
     }
 }
 
-/// A Node.js site's dev server, which Flock starts on the site's first visit.
+/// The dev server of a Node.js, Rust or Go site, which Flock starts on the site's first visit.
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
-pub struct SiteNodeServer {
+pub struct SiteDevServer {
+    /// Flock compiles the app before its dev server runs, rather than running the project's dev
+    /// script.
+    pub builds: bool,
     /// sleeping, starting, running or failed.
     pub state: String,
     pub port: u16,
@@ -1327,7 +1378,7 @@ pub struct SiteNodeServer {
     pub log: String,
 }
 
-impl SiteNodeServer {
+impl SiteDevServer {
     /// "Sleeping · starts on the next visit", "Starting…", "Running on port 22080" or "Stopped: …".
     pub fn text(&self) -> String {
         match self.state.as_str() {
@@ -1610,6 +1661,68 @@ pub struct PhpExtension {
     pub available: bool,
 }
 
+/// A template New App offers, from GET /v1/apps/templates (api.AppTemplate): the daemon names
+/// them, so the app keeps no list of its own. key is what a creation is asked for with
+/// ("laravel-rust"), name how the template is shown ("Laravel for Rust").
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct AppTemplate {
+    pub key: String,
+    pub name: String,
+    /// Whether it takes a running MySQL or MariaDB.
+    pub requires_db: bool,
+    /// What its first app has Flock download before it is made, which takes a few minutes: a
+    /// toolchain that isn't installed yet ("Rust"), empty when there is nothing.
+    pub downloads: String,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+struct AppTemplatesResponse {
+    templates: Option<Vec<AppTemplate>>,
+}
+
+/// POST /v1/apps (api.AppCreate). template is a template's key; db_service the service of a
+/// template that takes a database, None for the first that runs.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct CreateAppRequest {
+    pub name: String,
+    pub parent_dir: String,
+    pub template: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db_service: Option<String>,
+    pub secured: bool,
+}
+
+/// The creation of an app (api.AppJob): POST /v1/apps starts it, GET /v1/apps/{name} follows it.
+/// name is the site's, which the creation is followed and cancelled by.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct AppJob {
+    pub name: String,
+    /// "running", "done" or "failed".
+    pub state: String,
+    /// What a running creation does now, in the daemon's words.
+    pub step: String,
+    /// Why it failed.
+    pub error: String,
+}
+
+impl AppJob {
+    pub fn is_running(&self) -> bool {
+        self.state == "running"
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.state == "done"
+    }
+
+    /// The step as a dialog shows it.
+    pub fn step_text(&self) -> String {
+        if self.step.is_empty() { tr!("sites.new_app_creating").to_owned() } else { format!("{}…", capitalized(&self.step)) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1709,29 +1822,42 @@ mod tests {
     }
 
     #[test]
+    fn decodes_the_site_types_the_daemon_lists() {
+        let json = r#"{"site_types":[{"key":"php","name":"PHP","dev_server":false},{"key":"node","name":"Node.js","dev_server":true},
+              {"key":"python","name":"Python","dev_server":true}],
+            "sites":[{"name":"api","domain":"api.test","path":"/home/a/api","type":"python","type_name":"Python",
+              "dev_server":{"state":"starting","port":22007,"command":"laravel dev","log":"python-api","builds":true}}]}"#;
+        let status: Status = serde_json::from_str(json).unwrap();
+        // A type the app has never heard of is shown as the daemon names it.
+        assert_eq!(status.site_types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["PHP", "Node.js", "Python"]);
+        let api = &status.sites[0];
+        assert!(api.has_dev_server() && api.type_name == "Python" && api.dev_server.as_ref().unwrap().builds);
+    }
+
+    #[test]
     fn decodes_node_sites() {
         let json = r#"{"sites":[
             {"name":"web","domain":"web.test","path":"/home/a/web","php":"8.4","node":"22","type":"node",
-              "node_server":{"state":"running","port":22080,"command":"npm run dev -- --port 22080","log":"node-web"}},
+              "dev_server":{"state":"running","port":22080,"command":"npm run dev -- --port 22080","log":"node-web"}},
             {"name":"docs","domain":"docs.test","path":"/home/a/docs","node":"22","type":"node",
-              "node_server":{"state":"failed","port":22081,"command":"npm run dev -- --port 22081",
+              "dev_server":{"state":"failed","port":22081,"command":"npm run dev -- --port 22081",
                 "problem":"node_modules is missing: run npm install in the project","log":"node-docs"}},
             {"name":"acme","domain":"acme.test","path":"/home/a/acme","php":"8.4"}]}"#;
         let status: Status = serde_json::from_str(json).unwrap();
         let web = &status.sites[0];
-        assert!(web.is_node());
-        let server = web.node_server.as_ref().unwrap();
+        assert!(web.has_dev_server());
+        let server = web.dev_server.as_ref().unwrap();
         assert_eq!(server.text(), "Running on port 22080");
         assert!(server.live() && server.note().is_none());
         assert_eq!(server.log, "node-web");
-        let docs = status.sites[1].node_server.as_ref().unwrap();
+        let docs = status.sites[1].dev_server.as_ref().unwrap();
         assert_eq!(docs.text(), "Stopped: node_modules is missing: run npm install in the project");
         assert!(docs.note().is_none() && !docs.live());
-        let sleeping = SiteNodeServer { state: "sleeping".to_owned(), ..Default::default() };
+        let sleeping = SiteDevServer { state: "sleeping".to_owned(), ..Default::default() };
         assert_eq!(sleeping.text(), "Sleeping · starts on the next visit");
         // An older daemon's site has no type: PHP.
-        assert!(!status.sites[2].is_node());
-        assert!(status.sites[2].node_server.is_none());
+        assert!(!status.sites[2].has_dev_server());
+        assert!(status.sites[2].dev_server.is_none());
         let change = SiteChange { kind: Some("node".to_owned()), ..Default::default() };
         assert_eq!(serde_json::to_value(change).unwrap(), serde_json::json!({ "type": "node" }));
     }
@@ -1861,5 +1987,62 @@ mod tests {
         let custom = state.custom.unwrap();
         assert!(custom[0].linked && custom[0].version == "1.2" && custom[0].problem.is_empty());
         assert!(!custom[1].linked && custom[1].problem.contains("lib/"));
+    }
+
+    #[test]
+    fn decodes_app_templates_and_shapes_create_request() {
+        let json = r#"{"templates":[{"key":"laravel-rust","name":"Laravel for Rust","site_type":"rust","requires_db":false,"downloads":"Rust"},{"key":"wordpress","name":"WordPress","site_type":"php","requires_db":true}]}"#;
+        let decoded: AppTemplatesResponse = serde_json::from_str(json).unwrap();
+        let templates = decoded.templates.unwrap();
+        assert_eq!(templates.len(), 2);
+        assert_eq!(
+            templates[0],
+            AppTemplate {
+                key: "laravel-rust".to_owned(),
+                name: "Laravel for Rust".to_owned(),
+                requires_db: false,
+                downloads: "Rust".to_owned()
+            }
+        );
+        assert!(templates[1].downloads.is_empty());
+        assert_eq!(templates[1].key, "wordpress");
+        assert!(templates[1].requires_db);
+
+        let req = CreateAppRequest {
+            name: "My Blog".to_owned(),
+            parent_dir: "/home/demo/Sites".to_owned(),
+            template: "wordpress".to_owned(),
+            db_service: Some("mysql".to_owned()),
+            secured: true,
+        };
+        let value = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "name": "My Blog",
+                "parent_dir": "/home/demo/Sites",
+                "template": "wordpress",
+                "db_service": "mysql",
+                "secured": true
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_an_app_job() {
+        let running: AppJob = serde_json::from_str(
+            r#"{"name":"my-blog","path":"/home/demo/Sites/My Blog","state":"running","step":"downloading WordPress"}"#,
+        )
+        .unwrap();
+        assert!(running.is_running() && !running.is_done());
+        assert_eq!(running.name, "my-blog");
+        assert_eq!(running.step_text(), "Downloading WordPress…");
+
+        let failed: AppJob = serde_json::from_str(r#"{"name":"my-blog","state":"failed","error":"cancelled"}"#).unwrap();
+        assert!(!failed.is_running() && !failed.is_done());
+        assert_eq!(failed.error, "cancelled");
+
+        let done: AppJob = serde_json::from_str(r#"{"name":"my-blog","state":"done"}"#).unwrap();
+        assert!(done.is_done());
     }
 }

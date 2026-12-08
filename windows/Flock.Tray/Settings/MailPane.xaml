@@ -17,7 +17,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=Mail_Host}" /><TextBlock Grid.Column="1" Text="127.0.0.1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{l:Loc Key=Mail_Host}" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="127.0.0.1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                 </Grid>
             </Border>
             <Border Style="{StaticResource CardStyle}">
@@ -25,7 +25,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=Mail_Port}" /><TextBlock Grid.Column="1" Text="{Binding Port}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{l:Loc Key=Mail_Port}" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="{Binding Port}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                 </Grid>
             </Border>
             <Border Style="{StaticResource CardStyle}">
@@ -33,7 +33,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=General_Status}" />
+                    <TextBlock Text="{l:Loc Key=General_Status}" VerticalAlignment="Center" />
                     <Grid Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
@@ -64,7 +64,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{l:Loc Key=Mail_Caught}" /><TextBlock Grid.Column="1" Text="{Binding Count}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{l:Loc Key=Mail_Caught}" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="{Binding Count}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                 </Grid>
             </Border>
             <Border Style="{StaticResource CardStyle}">
@@ -72,7 +72,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{l:Loc Key=Mail_Open}" /><Button Grid.Column="1" Content="{l:Loc Key=Mail_Open}" Click="OpenMail" />
+                    <TextBlock Grid.Column="0" Text="{l:Loc Key=Mail_Open}" VerticalAlignment="Center" /><Button Grid.Column="1" Content="{l:Loc Key=Mail_Open}" Click="OpenMail" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </StackPanel>

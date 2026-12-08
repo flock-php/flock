@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"flock/internal/api"
 	"flock/internal/certs"
 	"flock/internal/dns"
 	"flock/internal/hosts"
@@ -202,6 +204,7 @@ func installService(root, bin string) error {
 	}
 
 	// Stop the running daemon first: it holds flockd.exe and the ports.
+	shutDownDaemon(root)
 	_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 	waitDaemonGone(root)
 	exe, args := daemonCommand(root)
@@ -216,6 +219,10 @@ func installService(root, bin string) error {
 		return installRunKey(exe, args)
 	}
 	removeRunKey()
+	// An update of a stopped Flock leaves it stopped: `flock start` runs the task.
+	if isStopped(root) {
+		return nil
+	}
 	return runTask(root)
 }
 
@@ -414,6 +421,10 @@ func serviceInstalled() bool {
 }
 
 func uninstallService() error {
+	// The databases stay unless the uninstall purges them: let them stop cleanly.
+	if root, err := paths.Root(); err == nil {
+		shutDownDaemon(root)
+	}
 	if taskInstalled() {
 		_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 		if out, err := exec.Command("schtasks", "/Delete", "/TN", taskName, "/F").CombinedOutput(); err != nil {
@@ -492,12 +503,66 @@ func stopDaemonProcess() {
 	_ = exec.Command("taskkill", "/F", "/IM", "flockd.exe").Run()
 }
 
-// restartService ends the scheduled task (killing the daemon and everything it runs) and starts it again.
+// shutdownWait is how long the daemon gets to stop its services (PostgreSQL finishes its
+// transactions, Valkey saves) before it is ended the hard way.
+const shutdownWait = 30 * time.Second
+
+// shutDownDaemon asks the running daemon to stop its services and exit, and waits until it has.
+// Ending the task or the process instead kills the daemon and everything it runs at once: Valkey
+// loses what it hadn't saved, and PostgreSQL and MySQL recover as after a crash. The daemon's clean
+// exit also ends its watchdog, and with it the task. It reports whether the daemon exited; the
+// callers end the task and the process afterwards either way, for a daemon that didn't.
+func shutDownDaemon(root string) bool {
+	client := api.NewClient(paths.Socket(root))
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancel()
+	status, err := client.Status(ctx)
+	if err != nil || status.PID <= 0 {
+		return false
+	}
+	// Opened before asking: afterwards the process may be gone, and its ID another program's.
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(status.PID))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	if err := client.Shutdown(ctx); err != nil {
+		return false
+	}
+	event, err := windows.WaitForSingleObject(process, uint32(shutdownWait.Milliseconds()))
+	return err == nil && event == windows.WAIT_OBJECT_0
+}
+
+// serviceUnloaded: a stopped Flock's watchdog just ends, and restartService waits for a daemon of
+// before to be gone, so there is nothing to start a second time.
+func serviceUnloaded() bool { return false }
+
+// stayStopped: the watchdog ends when the daemon exits cleanly, and the task with it.
+func stayStopped(string) {}
+
+// stopDaemon stops the daemon and everything it runs, until restartService starts it: it asks the
+// daemon to stop, then ends the scheduled task and whatever is left.
+func stopDaemon() error {
+	root, err := paths.Root()
+	if err != nil {
+		return err
+	}
+	shutDownDaemon(root)
+	_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
+	stopDaemonProcess()
+	if !waitDaemonGone(root) {
+		return fmt.Errorf("the daemon still answers after 10s — see `flock logs daemon`")
+	}
+	return nil
+}
+
+// restartService stops the daemon and everything it runs (see shutDownDaemon) and starts it again.
 func restartService() error {
 	root, err := paths.Root()
 	if err != nil {
 		return err
 	}
+	shutDownDaemon(root)
 	if taskInstalled() {
 		_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 		// Also a daemon the task didn't start (`flock install` starts one directly).
@@ -517,15 +582,17 @@ func restartService() error {
 // waitDaemonGone waits (up to 10 s) until no daemon answers on the socket any more. Ending the task
 // or the process returns before Windows has ended it, and a daemon started meanwhile finds the old
 // one still answering, exits as "already running", and its watchdog doesn't retry: nothing runs.
-func waitDaemonGone(root string) {
+// It reports whether the daemon is gone.
+func waitDaemonGone(root string) bool {
 	socket := paths.Socket(root)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		conn, err := net.DialTimeout("unix", socket, 500*time.Millisecond)
 		if err != nil {
-			return
+			return true
 		}
 		_ = conn.Close()
 	}
+	return false
 }
 
 // privilegedFirst: `flock install` runs ensurePrivileged before it replaces anything, so declining
@@ -671,7 +738,7 @@ func runElevated(exe string, args ...string) error {
 	ok, _, callErr := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if ok == 0 {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) {
-			return errors.New("administrator permission was declined")
+			return errDeclined
 		}
 		return callErr
 	}

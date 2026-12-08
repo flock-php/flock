@@ -15,8 +15,8 @@ import (
 // somewhere unexpected can't take other files with it.
 var (
 	// rebuildable: programs, downloads, certificates, logs and runtime files.
-	rebuildable = []string{"bin", "cache", "caddy", "certs", "log", "mail", "dumps", "tools", "php", "node", "node-global", "frankenphp", "cloudflared", "run",
-		"api.json", "flockd.sock", "hosts.txt", "hosts.txt.tmp", "hosts-helper-blocked", "config.json.tmp"}
+	rebuildable = []string{"bin", "cache", "caddy", "certs", "log", "mail", "dumps", "tools", "php", "node", "node-global", "frankenphp", "cloudflared", "rust", "go", "laravel-cli", "run",
+		"api.json", "flockd.sock", "hosts.txt", "hosts.txt.tmp", "hosts-helper-blocked", "config.json.tmp", "stopped"}
 	// userData survives a plain uninstall: sites, parked folders and settings, and in services/
 	// each service's data/ (the PostgreSQL, Valkey, MySQL, Redis, ... databases; per version line).
 	userData = []string{"config.json", "services"}

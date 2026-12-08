@@ -83,7 +83,7 @@ struct AppLanguage: Hashable, Identifiable {
     }()
 
     /// Starts Flock again once this process has quit, then quits; Flock keeps running when the
-    /// relaunch can't be started. The daemon keeps running either way.
+    /// relaunch can't be started. The daemon keeps running either way (keepsFlockRunning).
     @MainActor
     static func relaunch() throws {
         let bundle = Bundle.main.bundleURL
@@ -94,6 +94,7 @@ struct AppLanguage: Hashable, Identifiable {
         process.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; if [ -d \"$2\" ]; then open \"$2\"; else \"$2\" & fi",
                              "relaunch", String(ProcessInfo.processInfo.processIdentifier), target]
         try process.run()
+        AppDelegate.keepsFlockRunning = true
         NSApp.terminate(nil)
     }
 }

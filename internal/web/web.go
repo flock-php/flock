@@ -6,6 +6,7 @@
 package web
 
 import (
+	"cmp"
 	"crypto/tls"
 	_ "embed"
 	"errors"
@@ -27,6 +28,7 @@ import (
 
 // Site is one served application.
 type Site struct {
+	Name    string   // the site's name; empty: the name the domain gives (see siteName)
 	Domain  string   // e.g. watchtower.test
 	Aliases []string // other names served like Domain, e.g. watchtower-2.test
 	Root    string   // document root, e.g. <path>/public
@@ -44,7 +46,7 @@ type Site struct {
 	Proxy string
 	// Node is set on a Node.js site: its name, which every request passes to Config.Wake first
 	// (starting its dev server, at Proxy, when it isn't running).
-	Node string
+	Dev string
 	// Reverb is the loopback address of the site's Laravel Reverb server, which gets the site's
 	// WebSocket connections and broadcasts (see reverbRequest).
 	Reverb string
@@ -55,7 +57,7 @@ type Site struct {
 }
 
 // proxied reports whether the site is a proxied name (config.Proxy) rather than a site.
-func (s Site) proxied() bool { return s.Root == "" && s.Proxy != "" && s.Node == "" }
+func (s Site) proxied() bool { return s.Root == "" && s.Proxy != "" && s.Dev == "" }
 
 // Waiting is a linked site that can't be served because its PHP isn't installed: its names get
 // Flock's page saying so (and offering the install) instead of the "not linked" page.
@@ -108,7 +110,7 @@ type Config struct {
 	// TLD limits the names HTTPS answers for; Issue makes a certificate for one of them.
 	TLD   string
 	Issue func(name string) (*tls.Certificate, error)
-	// Wake is told of the requests to Node.js sites (see Site.Node).
+	// Wake is told of the requests to Node.js sites (see Site.Dev).
 	Wake WakeFunc
 }
 
@@ -172,9 +174,10 @@ func Caddyfile(cfg Config) string {
 			fmt.Fprintf(&b, "\n%s {\n\timport flock_site\n%s%s}\n", addresses("http", hosts, cfg), app(s), upstreamDown(s, cfg))
 			// Over HTTPS, a site that isn't secured names itself, so the page asks to secure it rather than link it.
 			// A proxy says so too: the apps can't secure one yet, so the page offers only the command.
-			vars := fmt.Sprintf("\tvars flock_site %s\n", quote(siteName(s.Domain, cfg.TLD)))
+			name := quote(cmp.Or(s.Name, siteName(s.Domain, cfg.TLD)))
+			vars := fmt.Sprintf("\tvars flock_site %s\n", name)
 			if s.proxied() {
-				vars = fmt.Sprintf("\tvars {\n\t\tflock_site %s\n\t\tflock_proxy \"1\"\n\t}\n", quote(siteName(s.Domain, cfg.TLD)))
+				vars = fmt.Sprintf("\tvars {\n\t\tflock_site %s\n\t\tflock_proxy \"1\"\n\t}\n", name)
 			}
 			fmt.Fprintf(&b, "\n%s {\n\timport flock_site\n%s%s%s}\n", addresses("https", hosts, cfg), tlsBlock, vars, unlinked(cfg))
 		}
@@ -255,13 +258,13 @@ func unlinked(cfg Config) string {
 // of the upstream's own (reverse_proxy passes those through, whatever their status). PHP sites
 // served by FrankenPHP proxy too, but keep Caddy's plain 502.
 func upstreamDown(s Site, cfg Config) string {
-	if s.Node != "" {
+	if s.Dev != "" {
 		// A Node.js site's dev server is starting (flock_wake sets its state and problem).
-		return fmt.Sprintf("\thandle_errors 502 {\n\t\tvars flock_node_site %s\n"+
+		return fmt.Sprintf("\thandle_errors 502 {\n\t\tvars flock_dev_site %s\n"+
 			// The state in X-Flock-Page, so the waiting page reloads once it changes (to say why it failed).
-			"\t\troot * %s\n\t\trewrite * /unlinked.html\n\t\theader Cache-Control no-store\n\t\theader X-Flock-Page node-{http.vars.flock_node_state}\n"+
+			"\t\troot * %s\n\t\trewrite * /unlinked.html\n\t\theader Cache-Control no-store\n\t\theader X-Flock-Page node-{http.vars.flock_dev_state}\n"+
 			"\t\ttemplates\n\t\tfile_server {\n\t\t\tstatus 503\n\t\t}\n\t}\n",
-			quote(s.Node), quote(pagesDir(cfg)))
+			quote(s.Dev), quote(pagesDir(cfg)))
 	}
 	if !s.proxied() {
 		return ""
@@ -316,8 +319,8 @@ func dispatch(s Site, indent string) string {
 	if s.Proxy != "" {
 		serve = func(indent string) string { return proxy(s.Proxy, indent) }
 	}
-	if s.Node != "" {
-		return fmt.Sprintf("%sflock_wake %s\n", indent, quote(s.Node)) + proxy(s.Proxy, indent)
+	if s.Dev != "" {
+		return fmt.Sprintf("%sflock_wake %s\n", indent, quote(s.Dev)) + proxy(s.Proxy, indent)
 	}
 	switch {
 	case len(s.DebugFPM) == 0:

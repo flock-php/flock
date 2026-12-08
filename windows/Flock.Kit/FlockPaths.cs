@@ -19,6 +19,12 @@ public static class FlockPaths
 
     public static string ApiJson => Path.Combine(Root, "api.json");
 
+    /// <summary>
+    /// Exists while the user has Flock stopped (`flock stop`, the panel's switch, Quit): a daemon
+    /// that doesn't answer is then off, not broken.
+    /// </summary>
+    public static string Stopped => Path.Combine(Root, "stopped");
+
     public static string FlockBinary => Path.Combine(Root, "bin", OperatingSystem.IsWindows() ? "flock.exe" : "flock");
 
     public static string LogFile(string name) => Path.Combine(Root, "log", name + ".log");

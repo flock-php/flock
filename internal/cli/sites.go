@@ -11,6 +11,7 @@ import (
 
 	"flock/internal/config"
 	"flock/internal/project"
+	"flock/internal/sitetype"
 )
 
 // siteArg resolves the site a command targets: the named one, or the one containing the working directory.
@@ -35,13 +36,18 @@ func siteArg(s *state, args []string) (config.Site, error) {
 }
 
 func newLinkCommand() *cobra.Command {
-	var phpVersion string
+	var phpVersion, domain string
 	var secure bool
 
 	cmd := &cobra.Command{
 		Use:   "link [name]",
 		Short: "Serve the current directory as <name>.test (defaults to the directory name)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Serve the current directory as <name>.test (defaults to the directory name).
+
+--domain serves it as a domain of more labels, and names the site after it:
+
+  flock link --domain filament.ui-playground     filament.ui-playground.test, site filament-ui-playground`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := load()
 			if err != nil {
@@ -59,8 +65,19 @@ func newLinkCommand() *cobra.Command {
 			}
 
 			site := config.Site{Name: name, Path: cwd, PHP: phpVersion, Secured: secure}
-			if existing, ok := s.cfg.FindSite(name); ok && !existing.Parked {
+			if domain != "" {
+				if len(args) > 0 {
+					return fmt.Errorf("give a name or --domain, not both: the domain names the site")
+				}
+				if err := s.cfg.SetDomain(&site, domain); err != nil {
+					return err
+				}
+			}
+			if existing, ok := s.cfg.FindSite(site.Name); ok && !existing.Parked {
 				site.Node, site.Domains = existing.Node, existing.Domains
+				if domain == "" {
+					site.Domain = existing.Domain
+				}
 				if existing.Path == cwd {
 					site.Type = existing.Type // another folder gets the type it suggests
 				}
@@ -87,8 +104,9 @@ func newLinkCommand() *cobra.Command {
 				scheme = "https"
 			}
 			cmd.Printf("linked %s → %s://%s\n", cwd, scheme, s.cfg.Domain(site))
-			if stored, _ := s.cfg.FindSite(site.Name); stored.Kind() == config.TypeNode {
-				cmd.Printf("%s is a Node.js app: Flock starts its dev server (npm run dev) on the first visit\n", site.Name)
+			stored, _ := s.cfg.FindSite(site.Name)
+			if dev, ok := sitetype.Dev(stored.Kind()); ok {
+				cmd.Printf("%s is a %s: Flock starts its dev server (%s) on the first visit\n", site.Name, dev.App(), dev.Runs())
 			} else if r := project.RootFor(&site); r.State != "" {
 				printRoot(cmd, site.Name, site.Path, r)
 			}
@@ -98,6 +116,7 @@ func newLinkCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&phpVersion, "php", "", "PHP version for this site (default: the global default)")
 	cmd.Flags().BoolVar(&secure, "secure", false, "serve over HTTPS")
+	cmd.Flags().StringVar(&domain, "domain", "", "serve the site as this domain, e.g. filament.ui-playground (the .test is optional)")
 
 	return cmd
 }
@@ -267,7 +286,8 @@ func newSecureCommand(on bool) *cobra.Command {
 			}
 			url := scheme + "://" + s.cfg.Domain(site)
 			cmd.Printf("%s → %s\n", site.Name, url)
-			if appURL := envValue(filepath.Join(site.Path, ".env"), "APP_URL"); appURL != "" && appURL != url {
+			// A Rust or Go app is given its address by Flock, whatever its .env says.
+			if appURL := envValue(filepath.Join(site.Path, ".env"), "APP_URL"); appURL != "" && appURL != url && !sitetype.SetsAppURL(site.Kind()) {
 				cmd.Printf("hint: set APP_URL=%s in .env (it is %s) — Laravel's URLs and Vite's HTTPS dev server use it\n", url, appURL)
 			}
 			return nil
