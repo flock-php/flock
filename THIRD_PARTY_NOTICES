@@ -455,18 +455,18 @@ LICENSE:
    See the License for the specific language governing permissions and
    limitations under the License.
 
-cloud.google.com/go/auth v0.23.3
---------------------------------
+cloud.google.com/go/auth v0.24.1-0.20261001053825-dbc26066f70a
+--------------------------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-cloud.google.com/go/auth/oauth2adapt v0.2.8
+cloud.google.com/go/auth/oauth2adapt v0.3.0
 -------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-cloud.google.com/go/compute/metadata v0.9.1
--------------------------------------------
+cloud.google.com/go/compute/metadata v0.10.0
+--------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
@@ -840,8 +840,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-github.com/caddyserver/caddy/v2 v2.11.7
----------------------------------------
+github.com/caddyserver/caddy/v2 v2.11.8-0.20261111180640-48bf07591af0
+---------------------------------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
@@ -1946,8 +1946,8 @@ Copyright (c) 2016 Felix Geisendörfer (felix@debuggable.com)
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  THE SOFTWARE.
 
-github.com/fxamacker/cbor/v2 v2.9.4
------------------------------------
+github.com/fxamacker/cbor/v2 v2.10.0
+------------------------------------
 
 LICENSE:
 
@@ -1973,7 +1973,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-github.com/go-chi/chi/v5 v5.3.2
+github.com/go-chi/chi/v5 v5.5.0
 -------------------------------
 
 LICENSE:
@@ -1999,12 +1999,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-github.com/go-jose/go-jose/v3 v3.0.5
-------------------------------------
-
-LICENSE: the same text as for cel.dev/expr v0.25.3 above.
-
-github.com/go-jose/go-jose/v4 v4.1.5
+github.com/go-jose/go-jose/v4 v4.1.9
 ------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
@@ -2506,7 +2501,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-github.com/google/s2a-go v0.1.10
+github.com/google/s2a-go v0.1.11
 --------------------------------
 
 LICENSE.md: the same text as for cel.dev/expr v0.25.3 above.
@@ -2544,12 +2539,12 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-github.com/googleapis/enterprise-certificate-proxy v0.3.22
+github.com/googleapis/enterprise-certificate-proxy v0.3.24
 ----------------------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-github.com/googleapis/gax-go/v2 v2.25.0
+github.com/googleapis/gax-go/v2 v2.27.0
 ---------------------------------------
 
 LICENSE:
@@ -2988,7 +2983,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-github.com/klauspost/compress v1.20.1
+github.com/klauspost/compress v1.20.3
 -------------------------------------
 
 LICENSE:
@@ -4132,7 +4127,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-github.com/prometheus/client_golang v1.24.1
+github.com/prometheus/client_golang v1.25.0
 -------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
@@ -4171,7 +4166,7 @@ Copyright 2012-2015 The Prometheus Authors
 This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
-github.com/prometheus/common v0.71.0
+github.com/prometheus/common v0.72.0
 ------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
@@ -4243,6 +4238,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+github.com/quic-go/webtransport-go v0.13.0
+------------------------------------------
+
+LICENSE:
+
+Copyright 2022 Marten Seemann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 github.com/rs/xid v1.6.0
 ------------------------
@@ -4491,8 +4499,13 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-github.com/smallstep/certificates v0.30.2
------------------------------------------
+github.com/smallstep/android-attestation v0.0.0-20260722204520-a51b1564ebda
+---------------------------------------------------------------------------
+
+LICENSE: the same text as for cel.dev/expr v0.25.3 above.
+
+github.com/smallstep/certificates v0.30.3-0.20261105213751-6d5a251fbe01
+-----------------------------------------------------------------------
 
 LICENSE:
 
@@ -4698,7 +4711,7 @@ LICENSE:
    See the License for the specific language governing permissions and
    limitations under the License.
 
-github.com/smallstep/cli-utils v0.12.2
+github.com/smallstep/cli-utils v0.13.0
 --------------------------------------
 
 LICENSE:
@@ -6035,7 +6048,7 @@ go.opentelemetry.io/contrib/propagators/ot v1.46.0
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel v1.46.0
+go.opentelemetry.io/otel v1.47.0
 --------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
@@ -6095,17 +6108,17 @@ go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.46.0
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel/log v0.22.0
+go.opentelemetry.io/otel/log v1.47.0
 ------------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel/metric v1.46.0
+go.opentelemetry.io/otel/metric v1.47.0
 ---------------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel/sdk v1.46.0
+go.opentelemetry.io/otel/sdk v1.47.0
 ------------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
@@ -6115,12 +6128,12 @@ go.opentelemetry.io/otel/sdk/log v0.22.0
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel/sdk/metric v1.46.0
+go.opentelemetry.io/otel/sdk/metric v1.47.0
 -------------------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
 
-go.opentelemetry.io/otel/trace v1.46.0
+go.opentelemetry.io/otel/trace v1.47.0
 --------------------------------------
 
 LICENSE: the same text as for go.opentelemetry.io/contrib/bridges/prometheus v0.71.0 above.
@@ -6130,7 +6143,7 @@ go.opentelemetry.io/proto/otlp v1.11.0
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-go.step.sm/crypto v0.91.0
+go.step.sm/crypto v0.92.0
 -------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
@@ -6286,7 +6299,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-golang.org/x/crypto v0.57.0
+golang.org/x/crypto v0.58.0
 ---------------------------
 
 LICENSE:
@@ -6344,66 +6357,66 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-golang.org/x/crypto/x509roots/fallback v0.0.0-20260929172509-b39ff6d641ec
+golang.org/x/crypto/x509roots/fallback v0.0.0-20261030153154-30a33513ff6d
 -------------------------------------------------------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
 golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba
 ---------------------------------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
-golang.org/x/net v0.59.0
+golang.org/x/net v0.62.0
 ------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
 golang.org/x/oauth2 v0.37.0
 ---------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-golang.org/x/sync v0.23.0
+golang.org/x/sync v0.24.0
 -------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
-golang.org/x/sys v0.48.0
+golang.org/x/sys v0.49.0
 ------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
-golang.org/x/term v0.46.0
+golang.org/x/term v0.47.0
 -------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
-golang.org/x/text v0.42.0
+golang.org/x/text v0.43.0
 -------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
 golang.org/x/time v0.16.0
 -------------------------
 
-LICENSE: the same text as for golang.org/x/crypto v0.57.0 above.
+LICENSE: the same text as for golang.org/x/crypto v0.58.0 above.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
-google.golang.org/api v0.298.0
+google.golang.org/api v0.310.0
 ------------------------------
 
 LICENSE:
@@ -6436,17 +6449,17 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-google.golang.org/genproto/googleapis/api v0.0.0-20260921155816-b14227669459
+google.golang.org/genproto/googleapis/api v0.0.0-20261012220534-4341edf3f941
 ----------------------------------------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b
 ----------------------------------------------------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
 
-google.golang.org/grpc v1.83.2
+google.golang.org/grpc v1.85.0
 ------------------------------
 
 LICENSE: the same text as for cel.dev/expr v0.25.3 above.
@@ -6500,7 +6513,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-PATENTS: the same text as for golang.org/x/crypto v0.57.0 above.
+PATENTS: the same text as for golang.org/x/crypto v0.58.0 above.
 
 gopkg.in/yaml.v3 v3.0.1
 -----------------------
