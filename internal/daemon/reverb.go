@@ -7,6 +7,7 @@ import (
 	"flock/internal/api"
 	"flock/internal/config"
 	"flock/internal/ports"
+	"flock/internal/project"
 	"flock/internal/reverb"
 	"flock/internal/supervisor"
 )
@@ -50,8 +51,9 @@ func (d *daemon) reverbSite(cfg *config.Config, site config.Site, minor, scheme 
 		return nil, st
 	}
 
-	if !reverb.Installed(site.Path) {
-		return fail(api.ReverbUnavailable, "Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", site.Path)
+	appDir := project.AppDir(&site)
+	if !reverb.Installed(appDir) {
+		return fail(api.ReverbUnavailable, "Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", appDir)
 	}
 	// reverb:start boots the project's own code, which shouldn't run with root's rights.
 	if runningAsRoot() {
@@ -64,7 +66,7 @@ func (d *daemon) reverbSite(cfg *config.Config, site config.Site, minor, scheme 
 	d.mu.Lock()
 	restart := d.reverbRestarts[site.Name]
 	d.mu.Unlock()
-	spec := reverb.Spec(d.root, reverb.Site{Name: site.Name, Path: site.Path, Minor: minor, Port: site.ReverbPort, Env: extraEnv, Restart: restart})
+	spec := reverb.Spec(d.root, reverb.Site{Name: site.Name, Path: appDir, Minor: minor, Port: site.ReverbPort, Env: extraEnv, Restart: restart})
 	if !d.procUp(spec.Name) && !ports.Free("127.0.0.1", site.ReverbPort) {
 		return fail(api.ReverbFailed, "%s", ports.Describe(site.ReverbPort))
 	}

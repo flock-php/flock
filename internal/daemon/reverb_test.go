@@ -163,3 +163,52 @@ func TestABusyReverbPortIsAWarningSoTheReloadIsRetried(t *testing.T) {
 		t.Errorf("a project without Reverb isn't a warning: %q", w)
 	}
 }
+
+func TestReverbSiteRunsInSubfolderAppWhenRootPointsToIt(t *testing.T) {
+	d := &daemon{root: t.TempDir(), procs: supervisor.New(), restarts: map[string]int{}, reverbRestarts: map[string]int{}}
+	cfg := config.Default()
+	mono := t.TempDir()
+	backend := filepath.Join(mono, "backend")
+	for _, file := range []string{"artisan", filepath.Join("public", "index.php"), filepath.Join("vendor", "laravel", "reverb", "composer.json")} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(backend, file)), 0o755)
+		if err := os.WriteFile(filepath.Join(backend, file), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.Upsert(config.Site{Name: "mono", Path: mono, Root: "backend/public", Secured: true, Reverb: true, ReverbPort: freePort(t)})
+	site, _ := cfg.FindSite("mono")
+
+	spec, st := d.reverbSite(cfg, site, "8.4", "https", nil)
+	if spec == nil || st.Problem != "" {
+		t.Fatalf("subfolder Reverb: %v %+v", spec, st)
+	}
+	if spec.Dir != backend {
+		t.Errorf("spec.Dir = %q, want %q", spec.Dir, backend)
+	}
+}
+
+func TestProjectFilesFingerprintChangesWhenReverbAppDirChanges(t *testing.T) {
+	cfg := config.Default()
+	mono := t.TempDir()
+	backend := filepath.Join(mono, "backend")
+	for _, dir := range []string{mono, backend} {
+		for _, file := range []string{"artisan", filepath.Join("vendor", "laravel", "reverb", "composer.json")} {
+			_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(backend, "public"), 0o755)
+	cfg.Upsert(config.Site{Name: "mono", Path: mono, Root: "backend/public", Reverb: true})
+
+	d := &daemon{cfg: cfg}
+	before := d.projectFiles()
+	if err := os.Remove(filepath.Join(mono, "artisan")); err != nil {
+		t.Fatal(err)
+	}
+	after := d.projectFiles()
+	if before == after {
+		t.Fatalf("fingerprint unchanged after removing root artisan:\n%s", after)
+	}
+}

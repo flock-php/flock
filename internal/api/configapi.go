@@ -355,8 +355,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 				}
 			}
 			if body.Reverb != nil {
-				if *body.Reverb && !reverb.Installed(site.Path) {
-					return invalid("Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", site.Path)
+				appDir := project.AppDir(&site)
+				if *body.Reverb && !reverb.Installed(appDir) {
+					return invalid("Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", appDir)
 				}
 				cfg.SetReverb(&site, *body.Reverb)
 			}
