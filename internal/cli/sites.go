@@ -74,7 +74,7 @@ func newLinkCommand() *cobra.Command {
 				}
 			}
 			if existing, ok := s.cfg.FindSite(site.Name); ok && !existing.Parked {
-				site.Node, site.Domains = existing.Node, existing.Domains
+				site.Node, site.Domains, site.Group = existing.Node, existing.Domains, existing.Group
 				if domain == "" {
 					site.Domain = existing.Domain
 				}
