@@ -3,14 +3,38 @@ using Flock.Tray.Features.Preferences;
 
 namespace Flock.Tray.Infrastructure;
 
-/// <summary>Owns local setup admission while the daemon-owned install job continues after UI close.</summary>
-public sealed class InstallationService(CliProcessRunner processRunner, PreferencesService preferences, IUiDispatcher? dispatcher = null)
+/// <summary>
+/// Owns local setup admission while the daemon-owned install job continues after UI close. A daemon
+/// in WSL is set up, updated and restarted in its distro; setup here is what Windows needs to open
+/// its sites (<see cref="WslWindowsSetup"/>).
+/// </summary>
+public sealed class InstallationService(CliProcessRunner processRunner, PreferencesService preferences, IUiDispatcher? dispatcher = null,
+    FlockBackend? backend = null, WslWindowsSetup? wslSetup = null)
 {
     private readonly object gate = new();
     private Task<Installation.Result>? setup;
+    private readonly WslWindowsSetup? wsl = (backend ?? FlockBackend.Current) is { IsWsl: true } distro
+        ? wslSetup ?? new WslWindowsSetup(distro, FlockPaths.Root, WslWindowsSetup.WindowsCli)
+        : null;
+    private volatile bool asked;
 
+    public FlockBackend Backend { get; } = backend ?? FlockBackend.Current;
+
+    /// <summary>Whether this app can run setup: it needs a CLI on Windows for it.</summary>
+    public bool CanSetUp => wsl?.IsAvailable ?? BundledFlock is not null;
+
+    /// <summary>
+    /// Leaves a WSL daemon's setup for this run, as declining its permission prompt does: the
+    /// daemon serves the sites either way, so the app is usable without it. False for a daemon on
+    /// Windows, which the app can't show before setup.
+    /// </summary>
+    public bool SkipSetup()
+    {
+        asked |= wsl is not null;
+        return wsl is not null;
+    }
     public bool IsInstalling => setup is { IsCompleted: false };
-    public Task<List<Conflict>> ConflictsAsync() => Installation.ConflictsAsync(processRunner);
+    public Task<List<Conflict>> ConflictsAsync() => Backend.IsWsl ? Task.FromResult(new List<Conflict>()) : Installation.ConflictsAsync(processRunner);
 
     public Task<Installation.Result> InstallAsync(Action<string>? onLine = null, CancellationToken cancellationToken = default, bool retry = false)
     {
@@ -27,12 +51,24 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
 
     private async Task<Installation.Result> InstallCoreAsync(Action<string>? onLine, CancellationToken cancellationToken)
     {
-        if (Installation.BundledFlock is not { } bundled)
+        CliProcessResult result;
+        if (wsl is not null)
+        {
+            var outcome = await wsl.SetUpAsync(cancellationToken);
+            // A declined prompt must not leave the app at "Not set up": the daemon serves the sites
+            // either way, and the next start asks again. Any other failure is still not set up.
+            asked = outcome.PermissionDeclined;
+            result = new CliProcessResult(true, outcome.Ok ? 0 : outcome.ExitCode, outcome.Output);
+        }
+        else if (Installation.BundledFlock is not { } bundled)
         {
             return new Installation.Result(false, Strings.Setup_NoBundledCli);
         }
-        var result = await processRunner.RunAsync(bundled, new[] { "install" }, cancellationToken: cancellationToken);
-        await RecordInstalledAsync(cancellationToken);
+        else
+        {
+            result = await processRunner.RunAsync(bundled, new[] { "install" }, cancellationToken: cancellationToken);
+            await RecordInstalledAsync(cancellationToken);
+        }
         if (result.Output.Length > 0)
         {
             foreach (var line in result.Output.Split('\n'))
@@ -56,6 +92,10 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
 
     public async Task<bool> IsSetUpAsync(CancellationToken cancellationToken = default)
     {
+        if (wsl is not null)
+        {
+            return asked || await Task.Run(wsl.IsSetUp, cancellationToken);
+        }
         if (!File.Exists(FlockPaths.FlockBinary))
         {
             return false;
@@ -72,7 +112,7 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
     public string? BundledFlock => Installation.BundledFlock;
 
     public async Task<bool> NeedsUpdateAsync(CancellationToken cancellationToken = default) =>
-        Installation.NeedsUpdate(await preferences.LoadAsync(cancellationToken));
+        !Backend.IsWsl && Installation.NeedsUpdate(await preferences.LoadAsync(cancellationToken));
 
     public async Task RecordInstalledAsync(CancellationToken cancellationToken = default)
     {

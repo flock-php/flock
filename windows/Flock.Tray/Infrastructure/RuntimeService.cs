@@ -166,7 +166,7 @@ public sealed class RuntimeService
 
     public async Task RefreshSetupAsync()
     {
-        if (installation.IsInstalling || IsUpdating || installation.BundledFlock is null)
+        if (installation.IsInstalling || IsUpdating || !installation.CanSetUp)
         {
             return;
         }
@@ -246,7 +246,14 @@ public sealed class RuntimeService
         }
         // The quit may be cancelled: Flock is used on.
         quitting = false;
-        return ActionError ?? Localization.Format(Strings.App_CouldNotStop, FlockPaths.FlockBinary);
+        return ActionError ?? Localization.Format(Strings.App_CouldNotStop, CommandLine("stop"));
+    }
+
+    /// <summary>How a lifecycle command runs, for messages: flock.exe here, or `flk` through wsl.exe.</summary>
+    private string CommandLine(string command)
+    {
+        var (fileName, arguments) = installation.Backend.Cli(command);
+        return string.Join(' ', arguments.Prepend(fileName));
     }
 
     /// <summary>Whether the command ran and succeeded; one that comes while another runs is ignored.</summary>
@@ -260,10 +267,11 @@ public sealed class RuntimeService
         NotifyChanged();
         var outcome = await operations.RunMutationAsync("lifecycle", operationErrors, async token =>
         {
-            var result = await processRunner.RunAsync(FlockPaths.FlockBinary, new[] { command }, TimeSpan.FromMinutes(2), token);
+            var (fileName, arguments) = installation.Backend.Cli(command);
+            var result = await processRunner.RunAsync(fileName, arguments, TimeSpan.FromMinutes(2), token);
             if (!result.Succeeded)
             {
-                throw new FlockException(result.Output.Length == 0 ? Localization.Format(error, FlockPaths.FlockBinary) : result.Output);
+                throw new FlockException(result.Output.Length == 0 ? Localization.Format(error, CommandLine(command)) : result.Output);
             }
         }, CancellationToken.None);
         ActionError = outcome switch
@@ -281,8 +289,9 @@ public sealed class RuntimeService
         return outcome is OperationOutcome.Succeeded;
     }
 
-    public ShellLaunchResult Open(string target) => ReportShellResult(shell.Open(target));
-    public ShellLaunchResult Reveal(string path) => ReportShellResult(shell.Reveal(path));
+    // Paths come from the daemon: Linux paths when it runs in WSL, opened through the distro's share.
+    public ShellLaunchResult Open(string target) => ReportShellResult(shell.Open(installation.Backend.ToWindowsPath(target)));
+    public ShellLaunchResult Reveal(string path) => ReportShellResult(shell.Reveal(installation.Backend.ToWindowsPath(path)));
     public ShellLaunchResult OpenConnection(string executable, string connection) => ReportShellResult(shell.OpenConnection(executable, connection));
 
     public void Open(Status.Site site)
