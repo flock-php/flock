@@ -77,6 +77,9 @@ struct SettingsWindow: View {
                     }
                     .tag(item)
                     .padding(.vertical, 2)
+                    // What needs the daemon can't be opened while it doesn't run.
+                    .opacity(isAvailable(item) ? 1 : 0.4)
+                    .selectionDisabled(!isAvailable(item))
                 }
             }
             .listStyle(.sidebar)
@@ -86,6 +89,10 @@ struct SettingsWindow: View {
             Divider()
 
             VStack(spacing: 0) {
+                // General and About show without the daemon: the way to start it is here then.
+                if model.status == nil, !model.needsSetup, isAvailable(pane) {
+                    startBar
+                }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // The daemon's buttons here (Start, Restart) report through the model; "not running"
@@ -106,27 +113,72 @@ struct SettingsWindow: View {
         .onDisappear { store.isVisible = false }
     }
 
+    /// About, and General once Flock is set up (its language, updates and login item don't need
+    /// the daemon), also show while the daemon isn't running.
+    private func isAvailable(_ item: SettingsPane) -> Bool {
+        model.status != nil || item == .about || item == .general && !model.needsSetup
+    }
+
+    /// Above a pane that shows without the daemon: that Flock doesn't run, and the button that starts it.
+    private var startBar: some View {
+        HStack(spacing: 10) {
+            LogoMark(mode: model.logoMark, size: 22)
+                .foregroundStyle(Color.flockMark)
+            Text(model.isOff ? "app.stopped" : "app.not_running")
+                .font(.callout.weight(.medium))
+            Spacer()
+            if model.isRestarting {
+                ProgressView().controlSize(.small)
+            }
+            Button("menu.start_flock") {
+                Task { model.isOff ? await model.start() : await model.restart() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isRestarting || model.isUpdating)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .padding(.top, 28) // clear the hidden title bar
+        .background(.quaternary.opacity(0.5))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// In place of a pane that needs the daemon: what is the matter, and the way on.
+    private func unavailable(_ title: LocalizedStringKey, _ description: String, _ action: LocalizedStringKey, perform: @escaping () -> Void) -> some View {
+        VStack(spacing: 10) {
+            LogoMark(mode: model.logoMark, size: 56)
+                .foregroundStyle(Color.flockMark)
+                .padding(.bottom, 6)
+            Text(title).font(.title2.weight(.semibold))
+            Text(description)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            Button(action, action: perform)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(model.isRestarting || model.isUpdating)
+                .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder
     private var content: some View {
-        // About, and General once Flock is set up (its language, updates and login item don't need
-        // the daemon), also show while the daemon isn't running.
-        if model.status == nil, pane != .about, pane != .general || model.needsSetup {
+        if !isAvailable(pane) {
             if model.needsSetup {
-                ContentUnavailableView {
-                    Label { Text("settings.flock_isnt_set_up_yet") } icon: { LogoMark(size: 44) }
-                } description: {
-                    Text("settings.set_flock_up_to_run")
-                } actions: {
-                    Button("menu.set_up_flock") { openWindow.activating(WindowID.setup) }
+                unavailable("settings.flock_isnt_set_up_yet", String(localized: "settings.set_flock_up_to_run"), "menu.set_up_flock") {
+                    openWindow.activating(WindowID.setup)
+                }
+            } else if model.isOff {
+                unavailable("app.stopped", String(localized: "settings.start_daemon_to_change"), "menu.start_flock") {
+                    Task { await model.start() }
                 }
             } else {
-                ContentUnavailableView {
-                    Label { Text("app.not_running") } icon: { LogoMark(size: 44) }
-                } description: {
-                    Text(model.error ?? String(localized: "settings.start_daemon_to_change"))
-                } actions: {
-                    Button("menu.start_flock") { Task { await model.restart() } }
-                        .disabled(model.isRestarting)
+                // Not stopped by the user: say why it doesn't answer, unless that is all there is to say.
+                let reason = model.error.flatMap { $0 == String(localized: "app.not_running") ? nil : $0 }
+                unavailable("app.not_running", reason ?? String(localized: "settings.start_daemon_to_change"), "menu.start_flock") {
+                    Task { await model.restart() }
                 }
             }
         } else {

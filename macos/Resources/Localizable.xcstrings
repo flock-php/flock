@@ -730,6 +730,29 @@
         }
       }
     },
+    "app.could_not_be_stopped" : {
+      "comment" : "Title of the question asked when quitting Flock couldn't stop it",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock se nepodařilo zastavit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock could not be stopped"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo detener Flock"
+          }
+        }
+      }
+    },
     "app.could_not_run %@ %@" : {
       "comment" : "{0}: the program, {1}: the error",
       "localizations" : {
@@ -934,6 +957,28 @@
         }
       }
     },
+    "app.outcome_unknown" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spojení selhalo. Změna se možná provedla; před dalším pokusem obnovte její stav."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection failed. The change may have completed; refresh its state before retrying."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La conexión falló. Es posible que el cambio se haya completado; actualiza su estado antes de volver a intentarlo."
+          }
+        }
+      }
+    },
     "app.program_uses_ports %@ %@" : {
       "localizations" : {
         "cs" : {
@@ -952,6 +997,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ usa %2$@."
+          }
+        }
+      }
+    },
+    "app.quit_anyway" : {
+      "comment" : "Button: quit the app although Flock keeps running",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesto ukončit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Anyway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salir de todos modos"
+          }
+        }
+      }
+    },
+    "app.stopped" : {
+      "comment" : "Title where a window can't show its content because the user turned Flock off",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock je zastavený"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock is stopped"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock está detenido"
           }
         }
       }
@@ -3980,28 +4071,6 @@
         }
       }
     },
-    "general.open_flocks_menu_bar_app" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Spouštět aplikaci Flock v řádku nabídek po přihlášení"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Flock’s menu bar app at login"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir la app de la barra de menús de Flock al iniciar sesión"
-          }
-        }
-      }
-    },
     "general.ports %@ %@" : {
       "comment" : "{http}: the HTTP port, {https}: the HTTPS port",
       "localizations" : {
@@ -4222,6 +4291,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Los sitios de %@ dejan de servirse. La carpeta y sus proyectos no se tocan."
+          }
+        }
+      }
+    },
+    "general.start_flock_at_login" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spustit Flock po přihlášení"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Flock at login"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciar Flock al iniciar sesión"
           }
         }
       }
@@ -6220,28 +6311,6 @@
         }
       }
     },
-    "menu.quit_flock_bar" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ukončit Flock Bar"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quit Flock Bar"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Salir de Flock Bar"
-          }
-        }
-      }
-    },
     "menu.restart" : {
       "localizations" : {
         "cs" : {
@@ -6489,6 +6558,29 @@
         }
       }
     },
+    "menu.status.stopped" : {
+      "comment" : "Flock's state after the user turned it off (the switch, Quit or `flock stop`)",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zastaveno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopped"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detenido"
+          }
+        }
+      }
+    },
     "menu.stopped" : {
       "localizations" : {
         "cs" : {
@@ -6574,28 +6666,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Flock %@ está disponible"
-          }
-        }
-      }
-    },
-    "menu.updating" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flock se aktualizuje…"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Updating Flock…"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualizando Flock…"
           }
         }
       }
@@ -10836,19 +10906,19 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pro změnu nastavení spusťte démona."
+            "value" : "Pro změnu nastavení spusťte Flock."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Start the daemon to change its settings."
+            "value" : "Start Flock to change its settings."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inicia el demonio para cambiar sus ajustes."
+            "value" : "Inicia Flock para cambiar sus ajustes."
           }
         }
       }
@@ -10893,6 +10963,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Se ejecuta en segundo plano"
+          }
+        }
+      }
+    },
+    "setup.background_until_quit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Démon Flocku obsluhuje vaše weby a služby od otevření Flocku, dokud ho neukončíte."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Flock daemon serves your sites and services from when you open Flock until you quit it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El demonio de Flock sirve tus sitios y servicios desde que abres Flock hasta que lo cierras."
           }
         }
       }
@@ -10981,28 +11073,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Algo salió mal. La salida de abajo indica qué; puedes volver a intentarlo."
-          }
-        }
-      }
-    },
-    "setup.flock_daemon_serves_your_sites" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Démon Flocku obsluhuje vaše weby a služby a spouští se po každém přihlášení."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The Flock daemon serves your sites and services, and starts whenever you log in."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El demonio de Flock sirve tus sitios y servicios, y se inicia cada vez que inicias sesión."
           }
         }
       }
@@ -11932,6 +12002,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Añadir sitio…"
+          }
+        }
+      }
+    },
+    "sites.add_site_help %@ %@" : {
+      "comment" : "{domain}: the domain the folder gets by default, {example}: an example of another domain",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock ho bude obsluhovat jako %1$@, nebo jako doménu podle vašeho výběru, například %2$@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock serves it as %1$@, or as a domain of your choosing, like %2$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flock lo sirve como %1$@, o como un dominio de tu elección, por ejemplo %2$@."
+          }
+        }
+      }
+    },
+    "sites.add_site_title %@" : {
+      "comment" : "{folder}: the name of the chosen folder",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir %@"
           }
         }
       }
@@ -12919,6 +13035,382 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ejecutando FrankenPHP %1$@ con PHP %2$@"
+          }
+        }
+      }
+    },
+    "sites.new_app" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nová aplikace…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New App…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva app…"
+          }
+        }
+      }
+    },
+    "sites.new_app_browse" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Procházet…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browse…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Examinar…"
+          }
+        }
+      }
+    },
+    "sites.new_app_create" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vytvořit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear"
+          }
+        }
+      }
+    },
+    "sites.new_app_creating" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vytváření aplikace…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating the app…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando la aplicación…"
+          }
+        }
+      }
+    },
+    "sites.new_app_db_service" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Databázová služba"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Database service"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servicio de base de datos"
+          }
+        }
+      }
+    },
+    "sites.new_app_db_service_auto" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automaticky (MySQL nebo MariaDB)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto (MySQL or MariaDB)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automático (MySQL o MariaDB)"
+          }
+        }
+      }
+    },
+    "sites.new_app_downloads %@" : {
+      "comment" : "{name}: a toolchain, such as Rust or Go",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "První aplikace tohoto typu také stáhne %@, což trvá několik minut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The first app of this kind also downloads %@, which takes a few minutes."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La primera aplicación de este tipo también descarga %@, lo que tarda unos minutos."
+          }
+        }
+      }
+    },
+    "sites.new_app_folder" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Složka"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpeta"
+          }
+        }
+      }
+    },
+    "sites.new_app_hint_requires_db" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato šablona vyžaduje běžící MySQL nebo MariaDB (spusťte ji ve Službách)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This template requires MySQL or MariaDB to be running (start one in Services)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta plantilla requiere que MySQL o MariaDB esté en ejecución (inicia uno en Servicios)."
+          }
+        }
+      }
+    },
+    "sites.new_app_https" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poskytovat přes HTTPS"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serve over HTTPS"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servir mediante HTTPS"
+          }
+        }
+      }
+    },
+    "sites.new_app_load_error" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst šablony aplikací"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load app templates"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron cargar las plantillas"
+          }
+        }
+      }
+    },
+    "sites.new_app_name" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Název"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre"
+          }
+        }
+      }
+    },
+    "sites.new_app_parent_folder" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadřazená složka"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parent folder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpeta principal"
+          }
+        }
+      }
+    },
+    "sites.new_app_preview_hint %@ %@" : {
+      "comment" : "{scheme}: http or https, {tld}: the local TLD",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zvolte název a složku pro spuštění na %1$@://<name>.%2$@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a name and folder to serve at %1$@://<name>.%2$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un nombre y una carpeta para servir en %1$@://<name>.%2$@."
+          }
+        }
+      }
+    },
+    "sites.new_app_template" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šablona"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Template"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plantilla"
+          }
+        }
+      }
+    },
+    "sites.new_app_title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nová aplikace"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New application"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva aplicación"
+          }
+        }
+      }
+    },
+    "sites.new_app_tooltip" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vytvořit nový projekt ze šablony a propojit jej jako web"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create a new project from a template and link it as a site"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea un nuevo proyecto desde una plantilla y vincúlalo como un sitio"
           }
         }
       }
@@ -15386,7 +15878,7 @@
       }
     },
     "sites.type" : {
-      "comment" : "A site's type: PHP or Node.js",
+      "comment" : "A site's type: PHP, Node.js, Rust or Go",
       "localizations" : {
         "cs" : {
           "stringUnit" : {

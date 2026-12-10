@@ -352,6 +352,8 @@ public sealed class WslBackendTests : IDisposable
 
         Assert.False(result.Ok);
         Assert.Contains(WslWindowsSetup.Declined, result.Output);
+        // As flock reports it (exit code 4), so the setup window says the prompt was declined.
+        Assert.True(result.PermissionDeclined);
         // The daemon serves the sites either way: the app must not stay at "Not set up".
         Assert.True(await installation.IsSetUpAsync());
     }

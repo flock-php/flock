@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"flock/internal/api"
 	"flock/internal/certs"
 	"flock/internal/dns"
 	"flock/internal/hosts"
@@ -29,16 +31,15 @@ import (
 	"flock/internal/paths"
 )
 
-// serviceStarts says when the scheduled task starts the daemon.
-const serviceStarts = "at login"
-
 // On Windows, `flock install` sets up:
 //
 //   - <root>\bin\php.exe, composer.exe, ... — hard links to flock.exe, which acts as
 //     `flock exec <tool>` when started under a tool's name (see ShimTool)
 //   - <root>\bin on the user's PATH (HKCU\Environment)
-//   - flockd.exe, which runs flock.exe without a console window (see cmd/flockd), started at
-//     logon by the "Flock Daemon" scheduled task as `flockd daemon --watchdog`
+//   - flockd.exe, which runs flock.exe without a console window (see cmd/flockd), started by
+//     `flock start` through the "Flock Daemon" scheduled task as `flockd daemon --watchdog`. The
+//     task has no trigger: Flock starts at sign-in only when the Flock app opens then (its "Open
+//     Flock at sign-in"), which runs `flock start`.
 //   - with administrator rights, once: the hosts helper service (flock-helper.exe, shipped next
 //     to flock.exe; see package hosts), an NRPT rule sending .<tld> to Flock's DNS server on
 //     127.0.0.1:53 (see package dns) and the Flock CA in the machine's trusted root store
@@ -202,6 +203,7 @@ func installService(root, bin string) error {
 	}
 
 	// Stop the running daemon first: it holds flockd.exe and the ports.
+	shutDownDaemon(root)
 	_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 	waitDaemonGone(root)
 	exe, args := daemonCommand(root)
@@ -209,13 +211,22 @@ func installService(root, bin string) error {
 		return err
 	}
 
-	if err := registerTask(exe, args); err != nil {
-		// Some policies forbid scheduled tasks for standard users; fall back to the Run key,
-		// which starts the daemon at logon but only restarts it through the watchdog.
-		fmt.Printf("! could not register a scheduled task (%v); starting the daemon at logon via the Run key instead\n", err)
-		return installRunKey(exe, args)
-	}
+	// Flock 1.3 and earlier started the daemon at logon through the Run key where a policy forbids
+	// scheduled tasks.
 	removeRunKey()
+	taskErr := registerTask(exe, args)
+	if taskErr != nil {
+		// Some policies forbid scheduled tasks for standard users: `flock start` then starts
+		// flockd.exe itself, which only restarts the daemon through the watchdog.
+		fmt.Printf("! could not register a scheduled task (%v); starting the daemon directly instead\n", taskErr)
+	}
+	// An update of a stopped Flock leaves it stopped: `flock start` starts it.
+	if isStopped(root) {
+		return nil
+	}
+	if taskErr != nil {
+		return startDetached(exe, args)
+	}
 	return runTask(root)
 }
 
@@ -300,11 +311,8 @@ func registerTask(exe string, args []string) error {
 	task := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Runs Flock (sites, PHP, mail, databases) in the background while you are signed in.</Description>
+    <Description>Runs Flock (sites, PHP, mail, databases) in the background from when you start it until you quit it.</Description>
   </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger><Enabled>true</Enabled><UserId>%[1]s</UserId></LogonTrigger>
-  </Triggers>
   <Principals>
     <Principal id="Author"><UserId>%[1]s</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
   </Principals>
@@ -357,38 +365,13 @@ func taskInstalled() bool {
 	return exec.Command("schtasks", "/Query", "/TN", taskName).Run() == nil
 }
 
-func installRunKey(exe string, args []string) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
-	if err != nil {
-		return err
-	}
-	defer k.Close()
-
-	line := syscall.EscapeArg(exe)
-	for _, a := range args {
-		line += " " + syscall.EscapeArg(a)
-	}
-	if err := k.SetStringValue(runKeyName, line); err != nil {
-		return err
-	}
-	return startDetached(exe, args)
-}
-
+// removeRunKey takes out the Run key value with which Flock 1.3 and earlier started the daemon at
+// logon where a policy forbids scheduled tasks.
 func removeRunKey() {
 	if k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE); err == nil {
 		_ = k.DeleteValue(runKeyName)
 		k.Close()
 	}
-}
-
-func runKeyInstalled() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer k.Close()
-	_, _, err = k.GetStringValue(runKeyName)
-	return err == nil
 }
 
 // startDetached starts the daemon outside this process' job and console, so it survives the
@@ -408,22 +391,36 @@ func startDetached(exe string, args []string) error {
 	return cmd.Process.Release()
 }
 
-// serviceInstalled reports whether the daemon starts at sign-in, by scheduled task or Run key.
+// serviceInstalled reports whether `flock install` set up the daemon: its scheduled task, or where
+// a policy forbids that, flockd.exe alone.
 func serviceInstalled() bool {
-	return taskInstalled() || runKeyInstalled()
+	return taskInstalled() || launcherInstalled()
+}
+
+// launcherInstalled reports whether flockd.exe is installed.
+func launcherInstalled() bool {
+	root, err := paths.Root()
+	if err != nil {
+		return false
+	}
+	exe, _ := daemonCommand(root)
+	return fileExists(exe)
 }
 
 func uninstallService() error {
+	// The databases stay unless the uninstall purges them: let them stop cleanly.
+	if root, err := paths.Root(); err == nil {
+		shutDownDaemon(root)
+	}
 	if taskInstalled() {
 		_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 		if out, err := exec.Command("schtasks", "/Delete", "/TN", taskName, "/F").CombinedOutput(); err != nil {
 			return fmt.Errorf("remove the scheduled task: %v: %s", err, bytes.TrimSpace(out))
 		}
 	}
-	if runKeyInstalled() {
-		removeRunKey()
-		stopDaemonProcess()
-	}
+	removeRunKey()
+	// A daemon flockd.exe was started without the task for.
+	stopDaemonProcess()
 	return nil
 }
 
@@ -492,12 +489,71 @@ func stopDaemonProcess() {
 	_ = exec.Command("taskkill", "/F", "/IM", "flockd.exe").Run()
 }
 
-// restartService ends the scheduled task (killing the daemon and everything it runs) and starts it again.
+// shutdownWait is how long the daemon gets to stop its services (PostgreSQL finishes its
+// transactions, Valkey saves) before it is ended the hard way.
+const shutdownWait = 30 * time.Second
+
+// shutDownDaemon asks the running daemon to stop its services and exit, and waits until it has.
+// Ending the task or the process instead kills the daemon and everything it runs at once: Valkey
+// loses what it hadn't saved, and PostgreSQL and MySQL recover as after a crash. The daemon's clean
+// exit also ends its watchdog, and with it the task. It reports whether the daemon exited; the
+// callers end the task and the process afterwards either way, for a daemon that didn't.
+func shutDownDaemon(root string) bool {
+	client := api.NewClient(paths.Socket(root))
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancel()
+	status, err := client.Status(ctx)
+	if err != nil || status.PID <= 0 {
+		return false
+	}
+	// Opened before asking: afterwards the process may be gone, and its ID another program's.
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(status.PID))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	if err := client.Shutdown(ctx); err != nil {
+		return false
+	}
+	event, err := windows.WaitForSingleObject(process, uint32(shutdownWait.Milliseconds()))
+	return err == nil && event == windows.WAIT_OBJECT_0
+}
+
+// serviceUnloaded: a stopped Flock's watchdog just ends, and restartService waits for a daemon of
+// before to be gone, so there is nothing to start a second time.
+func serviceUnloaded() bool { return false }
+
+// stayStopped: the watchdog ends when the daemon exits cleanly, and the task with it.
+func stayStopped(string) {}
+
+// stopDaemon stops the daemon and everything it runs, until restartService starts it: it asks the
+// daemon to stop, then ends the scheduled task and whatever is left.
+func stopDaemon() error {
+	root, err := paths.Root()
+	if err != nil {
+		return err
+	}
+	shutDownDaemon(root)
+	_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
+	stopDaemonProcess()
+	if !waitDaemonGone(root) {
+		return fmt.Errorf("the daemon still answers after 10s — see `flock logs daemon`")
+	}
+	// Nothing of a stopped Flock runs, the hosts helper neither. One set up before the user could
+	// stop it (HelperRevision 1) keeps running until `flock install` replaces it (see hosts.StopHelper).
+	if err := hosts.StopHelper(); err != nil {
+		fmt.Println("! " + err.Error())
+	}
+	return nil
+}
+
+// restartService stops the daemon and everything it runs (see shutDownDaemon) and starts it again.
 func restartService() error {
 	root, err := paths.Root()
 	if err != nil {
 		return err
 	}
+	shutDownDaemon(root)
 	if taskInstalled() {
 		_ = exec.Command("schtasks", "/End", "/TN", taskName).Run()
 		// Also a daemon the task didn't start (`flock install` starts one directly).
@@ -505,7 +561,7 @@ func restartService() error {
 		waitDaemonGone(root)
 		return runTask(root)
 	}
-	if runKeyInstalled() {
+	if launcherInstalled() {
 		stopDaemonProcess()
 		waitDaemonGone(root)
 		exe, args := daemonCommand(root)
@@ -517,15 +573,17 @@ func restartService() error {
 // waitDaemonGone waits (up to 10 s) until no daemon answers on the socket any more. Ending the task
 // or the process returns before Windows has ended it, and a daemon started meanwhile finds the old
 // one still answering, exits as "already running", and its watchdog doesn't retry: nothing runs.
-func waitDaemonGone(root string) {
+// It reports whether the daemon is gone.
+func waitDaemonGone(root string) bool {
 	socket := paths.Socket(root)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		conn, err := net.DialTimeout("unix", socket, 500*time.Millisecond)
 		if err != nil {
-			return
+			return true
 		}
 		_ = conn.Close()
 	}
+	return false
 }
 
 // privilegedFirst: `flock install` runs ensurePrivileged before it replaces anything, so declining
@@ -548,7 +606,10 @@ func ensurePrivileged(cmd *cobra.Command, s *state, _ string, ca *certs.CA) erro
 	blocked := hosts.BlockedExe(s.root, helperBin)
 	// The installed helper is replaced only when it does something else (HelperRevision): every
 	// release's build differs, and replacing it needs administrator permission.
-	helperOK := blocked || helper.Configured(source, s.cfg.TLD) && helper.Running && helper.Revision == hosts.HelperRevision
+	// It runs while Flock does (the daemon starts it): a stopped Flock's isn't running.
+	stopped := isStopped(s.root)
+	helperOK := blocked || helper.Configured(source, s.cfg.TLD) && helper.Revision == hosts.HelperRevision &&
+		(helper.Running || stopped || hosts.StartHelper() == nil)
 	trusted := exec.Command("certutil", "-store", "Root", ca.Fingerprint()).Run() == nil
 	ruleOK := dns.NRPTInstalled(s.cfg.TLD)
 
@@ -570,7 +631,12 @@ func ensurePrivileged(cmd *cobra.Command, s *state, _ string, ca *certs.CA) erro
 		return nil
 	}
 
-	args := []string{"privileged-setup", "--tld", s.cfg.TLD, "--ca", ca.CertPath(), "--source", source}
+	sid, err := currentUserSID()
+	if err != nil {
+		return err
+	}
+	// The SID: the elevated process may run as another user (an administrator's credentials).
+	args := []string{"privileged-setup", "--tld", s.cfg.TLD, "--ca", ca.CertPath(), "--source", source, "--user-sid", sid}
 	if blocked {
 		cmd.Println("→ setting up DNS for *." + s.cfg.TLD + " and the local CA (Windows asks for permission)…")
 		args = append(args, "--no-helper")
@@ -588,9 +654,22 @@ func ensurePrivileged(cmd *cobra.Command, s *state, _ string, ca *certs.CA) erro
 		return fmt.Errorf("privileged setup: %w", err)
 	case !blocked:
 		hosts.ClearBlocked(s.root)
+		// The setup starts the helper once, to see that Windows runs it; a stopped Flock's doesn't run.
+		if stopped {
+			_ = hosts.StopHelper()
+		}
 	}
 	done()
 	return nil
+}
+
+// currentUserSID is the SID of the user flock runs as, as a string.
+func currentUserSID() (string, error) {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("current user: %w", err)
+	}
+	return u.User.Sid.String(), nil
 }
 
 // bundledHelper returns the running flock.exe and the flock-helper.exe next to it, which the
@@ -671,7 +750,7 @@ func runElevated(exe string, args ...string) error {
 	ok, _, callErr := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if ok == 0 {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) {
-			return errors.New("administrator permission was declined")
+			return errDeclined
 		}
 		return callErr
 	}
@@ -697,7 +776,7 @@ func runElevated(exe string, args ...string) error {
 }
 
 func newPrivilegedSetupCommand() *cobra.Command {
-	var tld, caPath, source, resultFile string
+	var tld, caPath, source, userSID, resultFile string
 	var remove, noHelper bool
 
 	cmd := &cobra.Command{
@@ -706,7 +785,7 @@ func newPrivilegedSetupCommand() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			err := privilegedSetup(tld, caPath, source, remove, noHelper)
+			err := privilegedSetup(tld, caPath, source, userSID, remove, noHelper)
 			if resultFile != "" && err != nil {
 				_ = os.WriteFile(resultFile, []byte(err.Error()), 0o644)
 			}
@@ -717,6 +796,7 @@ func newPrivilegedSetupCommand() *cobra.Command {
 	cmd.Flags().StringVar(&tld, "tld", "", "")
 	cmd.Flags().StringVar(&caPath, "ca", "", "")
 	cmd.Flags().StringVar(&source, "source", "", "")
+	cmd.Flags().StringVar(&userSID, "user-sid", "", "")
 	cmd.Flags().StringVar(&resultFile, "result-file", "", "")
 	cmd.Flags().BoolVar(&remove, "remove", false, "")
 	cmd.Flags().BoolVar(&noHelper, "no-helper", false, "")
@@ -727,7 +807,7 @@ func newPrivilegedSetupCommand() *cobra.Command {
 // everything else is set up. It crosses the process boundary as its message (see runElevated).
 var errHelperBlocked = errors.New("hosts helper blocked by Windows")
 
-func privilegedSetup(tld, caPath, source string, remove, noHelper bool) error {
+func privilegedSetup(tld, caPath, source, userSID string, remove, noHelper bool) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errors.New("must run as administrator")
 	}
@@ -765,7 +845,7 @@ func privilegedSetup(tld, caPath, source string, remove, noHelper bool) error {
 	if err != nil {
 		return err
 	}
-	if err := hosts.InstallHelper(filepath.Join(filepath.Dir(self), hosts.HelperName), source, tld); err != nil {
+	if err := hosts.InstallHelper(filepath.Join(filepath.Dir(self), hosts.HelperName), source, tld, userSID); err != nil {
 		if hosts.IsBlocked(err) {
 			// Don't leave a service behind that can never start (or an older helper's stale entries).
 			_ = hosts.RemoveHelper()

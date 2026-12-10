@@ -3,6 +3,7 @@ package pr
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -13,12 +14,13 @@ import (
 
 const gateRetryDelay = 3 * time.Second
 
-func Gate(ctx context.Context, client *github.Client, owner, repository string, eventData []byte) error {
-	current, err := newState(client, owner, repository, eventData)
+func Gate(ctx context.Context, client *github.Client, owner, repository string, eventData []byte, out ...io.Writer) error {
+	current, err := newState(client, owner, repository, eventData, out...)
 	if err != nil {
 		return err
 	}
 	if current.event.number == 0 {
+		current.status("Skipping contributor gate: the event has no pull request number.")
 		return nil
 	}
 	if err := current.collectGate(ctx); err != nil {
@@ -30,34 +32,47 @@ func Gate(ctx context.Context, client *github.Client, owner, repository string, 
 
 func (s *state) planGate() {
 	pullRequest := s.observed.pullRequest
-	if pullRequest == nil || bypassesGate(pullRequest) || pullRequest.Merged {
+	if pullRequest == nil || contribution.BypassesGate(pullRequest) || pullRequest.Merged {
+		s.status("PR #%d: skipping the contributor gate because the PR is missing, is merged, or qualifies for a bypass.", s.event.number)
 		return
 	}
 	if pullRequest.State == "closed" {
 		if s.event.action != "edited" || !s.event.bodyEdited || pullRequest.BaseRef != "main" || !s.observed.gateClosed {
+			s.status("PR #%d: leaving it closed; reopening requires a body edit on a gate-closed PR targeting main (action %q, body edited: %t, base %q, gate closed: %t).",
+				s.event.number, s.event.action, s.event.bodyEdited, pullRequest.BaseRef, s.observed.gateClosed)
 			return
 		}
 		s.decision.reopen = true
 	} else if pullRequest.BaseRef != "main" {
+		s.status("PR #%d: closing because it targets %q instead of main.", s.event.number, pullRequest.BaseRef)
 		s.planClose(nil)
 		return
 	}
 	s.resolve()
 	if exemptFilesOnly(s.observed.files) {
+		s.status("PR #%d: the contributor gate accepts changes limited to docs/ and lang/ without issue approval.", s.event.number)
 		if s.decision.reopen {
+			s.status("PR #%d: reopening because the changed paths are exempt.", s.event.number)
 			s.planReopen(s.reopenBody())
+		} else {
+			s.status("PR #%d: leaving it open because the changed paths are exempt.", s.event.number)
 		}
 		return
 	}
 	if s.decision.approved != nil {
 		if s.decision.reopen {
+			s.status("PR #%d: reopening because linked issue %s qualifies.", s.event.number, s.decision.approved)
 			s.planReopen(s.reopenBody())
+		} else {
+			s.status("PR #%d: leaving it open because linked issue %s qualifies.", s.event.number, s.decision.approved)
 		}
 		return
 	}
 	if s.decision.reopen {
+		s.status("PR #%d: leaving it closed because no linked issue qualifies and the changed paths are not exempt.", s.event.number)
 		return
 	}
+	s.status("PR #%d: closing because no linked issue qualifies and the changed paths are not exempt.", s.event.number)
 	s.planClose(s.decision.denied)
 }
 
@@ -99,14 +114,6 @@ func (s *state) planReopen(body string) {
 		body:       body,
 	})
 	s.observed.pullRequest.State = "open"
-}
-
-func bypassesGate(pullRequest *contribution.PullRequest) bool {
-	if pullRequest == nil {
-		return true
-	}
-	return pullRequest.Author.Type == "Bot" || pullRequest.AuthorAssociation == "OWNER" ||
-		pullRequest.AuthorAssociation == "MEMBER" || pullRequest.AuthorAssociation == "COLLABORATOR"
 }
 
 func exemptFilesOnly(files []contribution.File) bool {

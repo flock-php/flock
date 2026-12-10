@@ -4,9 +4,13 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+
+	"golang.org/x/sys/windows"
 )
 
 // execReplace runs the tool as a child and exits with its code; Windows has no exec(2).
@@ -25,8 +29,19 @@ func execReplace(path string, argv, env []string) error {
 		os.Exit(exitErr.ExitCode())
 	}
 	if err != nil {
-		return err
+		return blockedError(path, err)
 	}
 	os.Exit(0)
 	return nil
+}
+
+// blockedError says what happened when Windows refused to run a tool: Smart App Control (or an App
+// Control policy) only runs programs that are signed or that Microsoft's reputation service knows,
+// and much of what Flock installs is published unsigned. Any other err is returned as it is.
+func blockedError(path string, err error) error {
+	if !errors.Is(err, windows.ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION) {
+		return err
+	}
+	return fmt.Errorf("Windows blocked %s: Smart App Control (or an App Control policy) only runs programs that are signed or that it knows, and this one is neither (%s)",
+		filepath.Base(path), path)
 }

@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/ac36d8eb-2522-4ad7-851b-052e74e759e7
 
 - **.test domains with real HTTPS.** Park a folder, or link one project, and every app gets its own `.test` domain, subdomains included. HTTPS works without browser warnings. See [Domains](https://flockphp.com/docs/domains) and [HTTPS](https://flockphp.com/docs/https).
 - **A PHP version per project.** PHP 8.1 to 8.5 run side by side, and each project picks its own. Node.js too, from `.nvmrc`. See [PHP](https://flockphp.com/docs/php) and [Node.js](https://flockphp.com/docs/node).
-- **Databases in one click.** PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Meilisearch and RustFS (plus Typesense on macOS and Linux, and Redis on macOS) run as native processes that start with your computer. See [Services](https://flockphp.com/docs/services).
+- **Databases in one click.** PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Meilisearch and RustFS (plus Typesense on macOS and Linux, and Redis on macOS) run as native processes that start with Flock. See [Services](https://flockphp.com/docs/services).
 - **Every email, caught.** Mail your apps send lands in a local inbox, one per app, and never reaches real people. See [Mail](https://flockphp.com/docs/mail).
 - **`dump()` without the mess.** `dump()` and `dd()` output, queries, logs and views show up in a timeline grouped by request, with links to your editor. No code changes needed. See [Dumps](https://flockphp.com/docs/dumps).
 - **Step debugging, only when you need it.** Xdebug slows every request, so it stays off until you turn it on. See [Xdebug](https://flockphp.com/docs/xdebug).
@@ -165,6 +165,20 @@ Flock is built and maintained by **[Guava](https://guava.cz/en)**, a small softw
 We also maintain open-source packages for the Laravel and Filament community, such as [Calendar](https://github.com/GuavaCZ/calendar), [Knowledge Base](https://github.com/GuavaCZ/filament-knowledge-base) and [Icon Picker](https://github.com/GuavaCZ/filament-icon-picker). See them all on [GitHub](https://github.com/GuavaCZ).
 
 Need something built? [Get in touch](https://guava.cz/en).
+
+<div align="center">
+  <h2>Sponsors</h2>
+  <br />
+  <a href="https://coderabbit.link/flock">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/art/sponsors/coderabbit-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset=".github/art/sponsors/coderabbit-light.svg" />
+      <img src=".github/art/sponsors/coderabbit-light.svg" alt="CodeRabbit" width="360" />
+    </picture>
+  </a>
+  <br />
+  <p>Code reviews powered by CodeRabbit</p>
+</div>
 
 ## Credits
 

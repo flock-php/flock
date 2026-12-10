@@ -94,6 +94,9 @@ msgstr "Ukončete {app}"
 msgid "app.copy_database"
 msgstr "kopie"
 
+msgid "app.could_not_be_stopped"
+msgstr "Flock se nepodařilo zastavit"
+
 msgid "app.could_not_relaunch"
 msgstr "Flock se nepodařilo znovu spustit: {error}"
 
@@ -121,14 +124,23 @@ msgstr "Vyžaduje pozornost · {version}"
 msgid "app.not_running"
 msgstr "Flock neběží"
 
+msgid "app.outcome_unknown"
+msgstr "Spojení selhalo. Změna se možná provedla; před dalším pokusem obnovte její stav."
+
 msgid "app.program_uses_ports"
 msgstr "{program} používá {ports}."
+
+msgid "app.quit_anyway"
+msgstr "Přesto ukončit"
 
 msgid "app.running_version"
 msgstr "Běží · {version}"
 
 msgid "app.shared_database"
 msgstr "sdílená"
+
+msgid "app.stopped"
+msgstr "Flock je zastavený"
 
 msgid "app.unexpected_answer_from_flock_error"
 msgstr "neočekávaná odpověď od Flocku: {error}"
@@ -225,6 +237,9 @@ msgstr "Uložit"
 
 msgid "common.time.just_now"
 msgstr "právě teď"
+
+msgid "common.turn_flock_on_or_off"
+msgstr "Zapnout nebo vypnout Flock"
 
 msgid "common.uninstall"
 msgstr "Odinstalovat"
@@ -484,14 +499,14 @@ msgstr "Restartovat démona"
 msgid "general.restarting"
 msgstr "Restartuje se…"
 
-msgid "general.shows_the_flock_icon_in"
-msgstr "Po přihlášení zobrazí ikonu Flocku v oznamovací oblasti. Samotný démon se spouští vždy spolu s počítačem."
-
 msgid "general.sites_in_path_are_no"
 msgstr "Weby ve složce {path} se přestanou obsluhovat. Složka ani její projekty se nezmění."
 
 msgid "general.software_updater"
 msgstr "Aktualizace softwaru"
+
+msgid "general.start_at_login_description"
+msgstr "Po přihlášení spustí Flock a zobrazí jeho ikonu v oznamovací oblasti."
 
 msgid "general.startup"
 msgstr "Spouštění"
@@ -765,6 +780,12 @@ msgstr "Vyžaduje pozornost"
 
 msgid "menu.status.not_set_up"
 msgstr "Nenastaveno"
+
+msgid "menu.status.stopped"
+msgstr "Zastaveno"
+
+msgid "menu.stop_flock"
+msgstr "Zastavit Flock"
 
 msgid "node.downloads_node_js_new_then"
 msgstr "Stáhne Node.js {new} a pak odebere {old}. Globální balíčky zůstanou."
@@ -1145,7 +1166,7 @@ msgid "settings.pane.sites"
 msgstr "Weby"
 
 msgid "settings.start_daemon_to_change"
-msgstr "Pro změnu nastavení spusťte démona."
+msgstr "Pro změnu nastavení spusťte Flock."
 
 msgid "setup.as_soon_as_flock_can"
 msgid_plural "setup.as_soon_as_flock_can"
@@ -1158,6 +1179,9 @@ msgstr "Zpět"
 
 msgid "setup.background"
 msgstr "Běží na pozadí"
+
+msgid "setup.background_until_quit"
+msgstr "Démon Flocku obsluhuje vaše weby a služby od otevření Flocku, dokud ho neukončíte."
 
 msgid "setup.check_again_title_case"
 msgstr "Zkontrolovat znovu"
@@ -1176,9 +1200,6 @@ msgstr "{error}Zkuste to znovu v Nastavení → {pane}."
 
 msgid "setup.failed"
 msgstr "Něco se pokazilo. Co přesně, uvádí výstup níže; můžete to zkusit znovu."
-
-msgid "setup.flock_daemon_serves_your_sites_and"
-msgstr "Démon Flocku obsluhuje vaše weby a služby a spouští se spolu s počítačem."
 
 msgid "setup.flock_makes_them_the_default"
 msgid_plural "setup.flock_makes_them_the_default"
@@ -1300,8 +1321,14 @@ msgstr "Přidat proxy"
 msgid "sites.add_site"
 msgstr "Přidat web…"
 
+msgid "sites.add_site_help"
+msgstr "Flock ho bude obsluhovat jako {domain}, nebo jako doménu podle vašeho výběru, například {example}."
+
 msgid "sites.add_site_linux"
 msgstr "Přidat web"
+
+msgid "sites.add_site_title"
+msgstr "Přidat {folder}"
 
 msgid "sites.add_to_composer_json"
 msgstr "Přidat do composer.json"
@@ -1380,6 +1407,9 @@ msgstr "Výchozí ({tool} {version})"
 
 msgid "sites.dev_server"
 msgstr "Vývojový server"
+
+msgid "sites.dev_server_footnote_rust"
+msgstr "Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits."
 
 msgid "sites.document_root"
 msgstr "Kořenová složka webu"
@@ -1470,6 +1500,57 @@ msgid_plural "sites.n_worktrees"
 msgstr[0] "{n} worktree"
 msgstr[1] "{n} worktrees"
 msgstr[2] "{n} worktrees"
+
+msgid "sites.new_app"
+msgstr "Nová aplikace…"
+
+msgid "sites.new_app_browse"
+msgstr "Procházet…"
+
+msgid "sites.new_app_create"
+msgstr "Vytvořit"
+
+msgid "sites.new_app_creating"
+msgstr "Vytváření aplikace…"
+
+msgid "sites.new_app_db_service"
+msgstr "Databázová služba"
+
+msgid "sites.new_app_db_service_auto"
+msgstr "Automaticky (MySQL nebo MariaDB)"
+
+msgid "sites.new_app_downloads"
+msgstr "První aplikace tohoto typu také stáhne {name}, což trvá několik minut."
+
+msgid "sites.new_app_folder"
+msgstr "Složka"
+
+msgid "sites.new_app_hint_requires_db"
+msgstr "Tato šablona vyžaduje běžící MySQL nebo MariaDB (spusťte ji ve Službách)."
+
+msgid "sites.new_app_https"
+msgstr "Poskytovat přes HTTPS"
+
+msgid "sites.new_app_load_error"
+msgstr "Nepodařilo se načíst šablony aplikací"
+
+msgid "sites.new_app_name"
+msgstr "Název"
+
+msgid "sites.new_app_parent_folder"
+msgstr "Nadřazená složka"
+
+msgid "sites.new_app_preview_hint"
+msgstr "Zvolte název a složku pro spuštění na {scheme}://<name>.{tld}."
+
+msgid "sites.new_app_template"
+msgstr "Šablona"
+
+msgid "sites.new_app_title"
+msgstr "Nová aplikace"
+
+msgid "sites.new_app_tooltip"
+msgstr "Vytvořit nový projekt ze šablony a propojit jej jako web"
 
 msgid "sites.no_public_www_web_or"
 msgstr "Nebyla nalezena složka public/, www/, web/ ani webroot/ se souborem index.php, takže Flock místo webu zobrazuje informační stránku. Vyberte složku se souborem index.php aplikace."

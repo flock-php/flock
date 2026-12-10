@@ -334,7 +334,7 @@ internal sealed partial class ReverbSectionViewModel(ISiteDetailHost host, Outpu
 internal sealed partial class DevServerSectionViewModel(ISiteDetailHost host, OutputViewModel output) : DetailViewModel
 {
     private Status.Site site = new();
-    private Status.SiteNodeServer? server;
+    private Status.SiteDevServer? server;
 
     public OutputViewModel OutputPanel { get; } = output;
 
@@ -342,26 +342,28 @@ internal sealed partial class DevServerSectionViewModel(ISiteDetailHost host, Ou
     public bool HasNoServer => server is null;
     public string Tone => ToneName(server?.State switch
     {
-        Status.NodeServerState.Running => Ui.Tone.Success,
-        Status.NodeServerState.Starting => Ui.Tone.Caution,
-        Status.NodeServerState.Failed => Ui.Tone.Critical,
+        Status.DevServerState.Running => Ui.Tone.Success,
+        Status.DevServerState.Starting => Ui.Tone.Caution,
+        Status.DevServerState.Failed => Ui.Tone.Critical,
         _ => Ui.Tone.Neutral,
     });
     public string StateLabel => server?.StateLabel ?? "";
     /// <summary>What's wrong, unless the state already says it.</summary>
-    public string Problem => server is { State: not Status.NodeServerState.Failed } ? server.Problem : "";
+    public string Problem => server is { State: not Status.DevServerState.Failed } ? server.Problem : "";
     public string Command => server?.Command ?? "";
+    /// <summary>What Flock runs and when: a Rust or Go app's is laravel dev, not the project's dev script.</summary>
+    public string Footnote => server?.Builds == true ? Strings.Sites_DevServerFootnoteRust : Strings.Sites_DevServerFootnote;
     public bool CanStart => server?.CanStart == true;
     public bool CanStop => server?.CanStop == true;
     public bool CanRestart => server?.CanRestart == true;
 
     public OutputSource? Output => server is null ? null
-        : new OutputSource(server.Log, server.State is Status.NodeServerState.Starting or Status.NodeServerState.Running);
+        : new OutputSource(server.Log, server.State is Status.DevServerState.Starting or Status.DevServerState.Running);
 
     public void Update(Status.Site value)
     {
         site = value;
-        server = value.IsNode ? value.NodeServer : null;
+        server = value.DevServer;
         Refresh();
     }
 

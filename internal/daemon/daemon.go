@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +26,7 @@ import (
 	"flock/internal/dns"
 	"flock/internal/dumps"
 	"flock/internal/frankenphp"
+	"flock/internal/golang"
 	"flock/internal/hosts"
 	"flock/internal/mail"
 	"flock/internal/node"
@@ -37,7 +37,9 @@ import (
 	"flock/internal/postgres"
 	"flock/internal/project"
 	"flock/internal/reverb"
+	"flock/internal/rust"
 	"flock/internal/share"
+	"flock/internal/sitetype"
 	"flock/internal/supervisor"
 	"flock/internal/web"
 	"flock/internal/worktree"
@@ -64,7 +66,9 @@ type daemon struct {
 	root      string
 	version   string
 	startedAt time.Time
-	procs     *supervisor.Supervisor
+	// stop ends Run, as a termination signal does (see Shutdown).
+	stop  context.CancelFunc
+	procs *supervisor.Supervisor
 
 	// reloadMu serialises reloads (API requests and the retry loop); mutateMu serialises config edits.
 	reloadMu sync.Mutex
@@ -78,6 +82,11 @@ type daemon struct {
 	php       *php.Manager
 	// binaries is the manifest of prebuilt packages for the configured channel, shared by the managers.
 	binaries *binaries.Catalog
+	// rust is the install of Rust and the Laravel CLI for the first Laravel for Rust site, golang
+	// the one of Go and the Laravel CLI for the first Laravel for Go site.
+	installs toolInstalls
+	// laravel keeps the Laravel CLI installed and current.
+	laravel laravelCLI
 	// frankenphp installs FrankenPHP builds; restarts counts RestartSite calls per site (see
 	// frankenphp.Site.Restart), reverbRestarts RestartReverb calls (see reverb.Site.Restart).
 	frankenphp     *frankenphp.Manager
@@ -105,7 +114,7 @@ type daemon struct {
 	proxies  []api.ProxyStatus
 	probe    serverProbe // what answers at the proxies' upstreams
 	runs     proxyRuns   // the proxies' commands Flock started (see StartProxy)
-	node     nodeRuns    // the Node.js sites' dev servers (see wakeNode)
+	dev      devRuns     // the Node.js sites' dev servers (see wakeDev)
 	warnings []string
 	problems map[string]string // why an installed catalog service isn't running, by id
 	// breakpoints finds PhpStorm breakpoints; breakpointSites is what the last reload found, by site path.
@@ -287,7 +296,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 
-	d := &daemon{root: cfg.Root, version: cfg.Version, startedAt: time.Now(), procs: supervisor.New(), leaves: certs.NewLeaves(), restarts: map[string]int{},
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	d := &daemon{root: cfg.Root, version: cfg.Version, startedAt: time.Now(), stop: stop, procs: supervisor.New(), leaves: certs.NewLeaves(), restarts: map[string]int{},
 		reverbRestarts: map[string]int{}}
 	defer d.shutdown()
 
@@ -308,7 +319,7 @@ func Run(ctx context.Context, cfg Config) error {
 	d.catalog = catalog.NewManager(cfg.Root, catalog.Kinds(runtime.GOOS), d.binaries, d.Mutate)
 	go d.catalog.Run(ctx)
 	d.worktrees = worktree.NewManager(cfg.Root)
-	go d.sleepNodeSites(ctx, nodeIdle, nodeSleepCheck)
+	go d.sleepDevSites(ctx, devIdle, devSleepCheck)
 	d.shares = share.NewManager(cfg.Root, d.binaries)
 	d.shares.Changed = func() {
 		if err := d.reload(); err != nil {
@@ -328,6 +339,13 @@ func Run(ctx context.Context, cfg Config) error {
 	// The first run installs the default PHP and Node.js once a manifest arrives (reload already
 	// started it from the cached one).
 	d.binaries.OnChange(d.ensureDefaults)
+	// The Laravel CLI comes with Flock too, and is kept at the newest the channel has.
+	d.binaries.OnChange(d.ensureLaravelCLI)
+	d.ensureLaravelCLI()
+	// Toolchains installed before their current link existed get it.
+	for _, pkg := range []string{rust.Toolchain, rust.CLI, golang.Toolchain} {
+		_ = rust.LinkCurrent(d.root, pkg)
+	}
 
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -350,7 +368,14 @@ func Run(ctx context.Context, cfg Config) error {
 	} else {
 		tcpServer := &http.Server{Handler: api.NewHandler(d, tcp.token), ReadHeaderTimeout: 5 * time.Second}
 		go func() { _ = tcpServer.Serve(tcp.ln) }()
-		defer tcpServer.Close()
+		// Answers first: a shutdown asked for over this listener still gets its reply.
+		defer func() {
+			drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if tcpServer.Shutdown(drain) != nil {
+				_ = tcpServer.Close()
+			}
+		}()
 		defer os.Remove(api.InfoFile(d.root))
 	}
 
@@ -512,6 +537,9 @@ func (d *daemon) breakpointsChanged() bool {
 // Reload implements api.Backend.
 func (d *daemon) Reload() error { return d.reload() }
 
+// Shutdown implements api.Backend: Run stops everything and returns, and the daemon exits cleanly.
+func (d *daemon) Shutdown() { d.stop() }
+
 // Root implements api.Backend.
 func (d *daemon) Root() string { return d.root }
 
@@ -655,18 +683,15 @@ func (d *daemon) reload() error {
 		return debugPools[version]
 	}
 
-	// shareable are the served sites a share can serve: their document root and PHP version, or a
-	// Node.js app's dev server and the origin it's served at.
-	type shareable struct{ root, version, node, domain, origin string }
+	// The served sites a share can serve.
 	shareables := map[string]shareable{}
 
 	sites := cfg.AllSites()
 	extras := cfg.DomainsBySite(sites)
-	// The Node.js sites' dev servers and ports; takenPorts are Flock's own and those given out.
-	nodeSpecs, nodePorts := map[string]supervisor.Spec{}, map[string]int{}
-	takenPorts := map[int]bool{}
+	// The sites' dev servers. The ports taken are Flock's own and those given out.
+	devs := devReload{specs: map[string]supervisor.Spec{}, ports: map[string]int{}, types: map[string]sitetype.DevServer{}, taken: map[int]bool{}, keep: keep}
 	for port := range cfg.UsedPorts("") {
-		takenPorts[port] = true
+		devs.taken[port] = true
 	}
 	for _, site := range sites {
 		domain := cfg.Domain(site)
@@ -701,27 +726,19 @@ func (d *daemon) reload() error {
 			status.Domains = append(status.Domains, sd)
 		}
 
-		status.Type = site.Kind()
-		if site.Kind() == config.TypeNode {
-			// Served by its dev server, which the first request starts (see wakeNode).
-			port := d.nodePort(site.Name, takenPorts)
-			takenPorts[port] = true
-			spec := d.nodeSpec(cfg, site, port, nodeVersion.Version)
-			nodeSpecs[site.Name], nodePorts[site.Name] = spec, port
-			status.Server, status.Worker, status.OctaneAvailable, status.ReverbAvailable, status.PHP = "", "", false, false, ""
-			status.NodeServer = &api.SiteNodeServer{State: api.NodeSleeping, Port: port, Command: spec.Shell, Log: spec.Name, Problem: nodeSiteProblem(site)}
-			if d.node.isAwake(site.Name) && !runningAsRoot() {
-				d.procs.Ensure(spec)
-				keep[spec.Name] = true
-			}
-			ws := web.Site{Domain: domain, Aliases: aliases, Proxy: "localhost:" + strconv.Itoa(port), Node: site.Name}
+		status.Type, status.TypeName = site.Kind(), config.TypeName(site.Kind())
+		if dev, ok := sitetype.Dev(site.Kind()); ok {
+			// Served by its dev server, which the first request starts (see wakeDev).
+			origin := scheme + "://" + domain + portSuffix(scheme, cfg)
+			ws, sh := d.devSite(cfg, site, dev, nodeVersion.Version, origin, &devs, &status)
+			ws.Domain, ws.Aliases = domain, aliases
 			if site.Secured {
 				if ws.CertFile, ws.KeyFile, err = ca.SiteCert(domain); err != nil {
 					return fmt.Errorf("certificate for %s: %w", domain, err)
 				}
 			}
-			status.URL = scheme + "://" + domain + portSuffix(scheme, cfg)
-			shareables[site.Name] = shareable{node: ws.Proxy, domain: domain, origin: scheme + "://" + domain + portSuffix(scheme, cfg)}
+			sh.domain = domain
+			shareables[site.Name] = sh
 			webSites = append(webSites, ws)
 			domains = append(append(domains, domain), served...)
 			statuses = append(statuses, status)
@@ -767,7 +784,7 @@ func (d *daemon) reload() error {
 			continue
 		}
 
-		ws := web.Site{Domain: domain, Aliases: aliases, Root: root.Dir}
+		ws := web.Site{Name: site.Name, Domain: domain, Aliases: aliases, Root: root.Dir}
 		if cfg.Xdebug {
 			ws.DebugFPM = debugPool(version)
 		}
@@ -841,7 +858,7 @@ func (d *daemon) reload() error {
 		statuses = append(statuses, status)
 	}
 
-	d.node.keep(nodeSpecs, nodePorts)
+	d.dev.keep(devs.specs, devs.ports, devs.types)
 
 	// Proxied names pass every request to their own server. A site's name wins over a proxy's: they
 	// can only clash through a parked directory or a config edited by hand.
@@ -899,7 +916,7 @@ func (d *daemon) reload() error {
 				continue
 			}
 			if info.node != "" {
-				shares = append(shares, web.Share{Port: s.Port, Proxy: info.node, Domain: info.domain, Origin: info.origin, Node: s.Site})
+				shares = append(shares, web.Share{Port: s.Port, Proxy: info.node, Domain: info.domain, Origin: info.origin, Dev: s.Site, Public: info.public, Debug: s.Debug})
 				continue
 			}
 			upstreams, err := pool(info.version)
@@ -1044,7 +1061,7 @@ func (d *daemon) applyWeb(cfg *config.Config, bind string, sites []web.Site, wai
 		Shares:     shares,
 		TLD:        cfg.TLD,
 		Issue:      func(name string) (*tls.Certificate, error) { return d.leaves.Get(ca, name) },
-		Wake:       d.wakeNode,
+		Wake:       d.wakeDev,
 	})
 	if err != nil {
 		return err
@@ -1179,8 +1196,9 @@ func (d *daemon) Status() api.Status {
 		Proxies:   proxies,
 		Processes: d.procs.Status(),
 		Warnings:  d.warnings,
+		SiteTypes: siteTypes(),
 	}
-	d.liveNodeSites(st.Sites)
+	d.liveDevSites(st.Sites)
 	d.liveReverb(st.Sites)
 	if d.mail != nil {
 		st.Mail = d.mail.Addr()

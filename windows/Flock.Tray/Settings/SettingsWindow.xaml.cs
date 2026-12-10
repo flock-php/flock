@@ -5,6 +5,7 @@ using Flock.Tray.Infrastructure;
 using Flock.Tray.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using WinRT.Interop;
 namespace Flock.Tray.Settings;
 
@@ -143,8 +144,29 @@ internal sealed partial class SettingsWindow : FlockWindow
         }
     }
 
+    private void StartFromBar(object sender, RoutedEventArgs args)
+    {
+        _ = model.IsOff ? model.StartAsync() : model.RestartAsync();
+    }
+
+    /// <summary>About and General (the app's own settings, such as its language) work without the daemon.</summary>
+    private bool IsAvailable(SettingsPane pane) => model.Status is not null || pane is SettingsPane.About or SettingsPane.General;
+
     private void ShowPane()
     {
+        // What needs the daemon can't be opened while it doesn't run.
+        foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
+        {
+            if (item.Tag is string tag && Enum.TryParse<SettingsPane>(tag, out var itemPane))
+            {
+                item.IsEnabled = IsAvailable(itemPane);
+            }
+        }
+        // A pane that shows without the daemon says that Flock doesn't run, with the button that starts it.
+        StartBar.Title = model.IsOff ? Strings.App_Stopped : Strings.Common_FlockNotRunning;
+        StartBar.Severity = model.IsOff ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
+        StartBarButton.IsEnabled = !model.IsRestarting && !model.IsUpdating;
+        StartBar.IsOpen = model.Status is null && !model.NeedsSetup && IsAvailable(current);
         if (failedPane == current)
         {
             return;
@@ -154,12 +176,22 @@ internal sealed partial class SettingsWindow : FlockWindow
         var fills = pane.ScrollsItself && model.Status is not null;
         Scroller.VerticalScrollMode = fills ? ScrollMode.Disabled : ScrollMode.Auto;
         Scroller.VerticalScrollBarVisibility = fills ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        // About and General (the app's own settings, such as its language) work without the daemon.
-        if (model.Status is null && current is not (SettingsPane.About or SettingsPane.General))
+        if (!IsAvailable(current))
         {
             PaneHost.Children.Clear();
-            PaneHost.Children.Add(Ui.EmptyState(Ui.GlyphWarning, Strings.Common_FlockNotRunning, model.Error ?? Strings.Settings_StartDaemonToChange,
-                Ui.Button(Strings.Menu_StartFlock, () => _ = model.RestartAsync(), true)));
+            // Say why it doesn't answer, unless the user stopped it or that is all there is to say.
+            var reason = !model.IsOff && model.Error is { } error && error != Strings.App_NotRunning && error != Strings.Common_FlockNotRunning ? error : null;
+            var state = Ui.EmptyState(Ui.GlyphInfo, model.IsOff ? Strings.App_Stopped : Strings.Common_FlockNotRunning, reason ?? Strings.Settings_StartDaemonToChange,
+                Ui.Button(Strings.Menu_StartFlock, () => _ = model.IsOff ? model.StartAsync() : model.RestartAsync(), true));
+            // Flock's logomark with the state's dot, as in the panel and the notification area.
+            state.Children[0] = new Image
+            {
+                Source = new BitmapImage(new Uri(App.TrayIconPath(model, Scroller.ActualTheme == ElementTheme.Light, ".png"))),
+                Width = 56,
+                Height = 56,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            PaneHost.Children.Add(state);
             return;
         }
         if (PaneHost.Children.Count == 1 && ReferenceEquals(PaneHost.Children[0], pane.Root))

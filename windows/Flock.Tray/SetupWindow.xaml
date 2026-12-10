@@ -33,7 +33,7 @@
                                           automation:AutomationProperties.Name="{l:Loc Key=Setup_Background}" VerticalAlignment="Top" Margin="0,2,0,0" />
                                 <StackPanel Grid.Column="1" Spacing="1">
                                     <TextBlock Text="{l:Loc Key=Setup_Background}" />
-                                    <TextBlock Text="{l:Loc Key=Setup_BackgroundDescription}"
+                                    <TextBlock Text="{l:Loc Key=Setup_BackgroundUntilQuit}"
                                                Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>

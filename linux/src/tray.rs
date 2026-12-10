@@ -31,6 +31,8 @@ pub enum Command {
     /// Turns Xdebug or capturing dumps on or off.
     Change(SettingsChange),
     Restart,
+    Start,
+    Stop,
     Quit,
     /// The desktop's tray went away (the extension was turned off) or came back.
     Available(bool),
@@ -59,9 +61,12 @@ impl State {
     fn of(model: &AppModel) -> Self {
         let status = model.status();
         let needs_setup = model.needs_setup();
+        // A dot says what isn't as usual: ember for what needs attention, grey while Flock is stopped
+        // (or starting, or not set up), red when it should run and doesn't.
         let icon = match &status {
             Some(s) if !needs_setup && s.is_degraded() => "warning",
             Some(_) if !needs_setup => "",
+            None if model.is_down() => "down",
             _ => "stopped",
         };
         let status = status.filter(|_| !needs_setup);
@@ -268,10 +273,12 @@ impl ksni::Tray for FlockTray {
                     MenuItem::Separator,
                 ]);
             }
-            items.extend([
-                item(tr!("menu.settings"), || Command::Open("settings")),
-                item(if self.state.running { tr!("menu.restart_flock") } else { tr!("menu.start_flock") }, || Command::Restart),
-            ]);
+            items.push(item(tr!("menu.settings"), || Command::Open("settings")));
+            if self.state.running {
+                items.extend([item(tr!("menu.restart_flock"), || Command::Restart), item(tr!("menu.stop_flock"), || Command::Stop)]);
+            } else {
+                items.push(item(tr!("menu.start_flock"), || Command::Start));
+            }
         }
         items.push(item(tr!("menu.quit_flock"), || Command::Quit));
         items

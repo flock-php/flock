@@ -3,6 +3,7 @@ package issue
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/google/go-github/v93/github"
 
@@ -18,6 +19,7 @@ type state struct {
 	owner      string
 	repository string
 	event      issueEvent
+	log        func(string, ...any)
 
 	observed observed
 	decision decision
@@ -39,12 +41,28 @@ type labelChange struct {
 	label string
 }
 
-func newState(client *github.Client, owner, repository string, data []byte) (*state, error) {
+func newState(client *github.Client, owner, repository string, data []byte, out ...io.Writer) (*state, error) {
 	event, err := parseIssueEvent(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse issue event: %w", err)
 	}
-	return &state{client: client, owner: owner, repository: repository, event: event}, nil
+	return &state{client: client, owner: owner, repository: repository, event: event, log: contribution.Status(out...)}, nil
+}
+
+func (s *state) status(format string, args ...any) {
+	if s.log != nil {
+		s.log(format, args...)
+	}
+}
+
+func (s *state) handles(action string) bool {
+	if s.event.action != action || s.event.issue.Number == 0 {
+		s.status("Skipping issue %s: event action is %q and issue number is %d; expected %q and an issue number.",
+			action, s.event.action, s.event.issue.Number, action)
+		return false
+	}
+	s.status("Checking issue #%d for %s.", s.event.issue.Number, action)
+	return true
 }
 
 func (s *state) apply(ctx context.Context) error {
@@ -53,14 +71,21 @@ func (s *state) apply(ctx context.Context) error {
 	}
 	for _, change := range s.changes {
 		if change.add {
+			s.status("Issue #%d: adding %q.", s.event.issue.Number, change.label)
 			if _, _, err := s.client.Issues.AddLabelsToIssue(ctx, s.owner, s.repository, s.event.issue.Number, []string{change.label}); err != nil {
 				return fmt.Errorf("add %q label to issue #%d: %w", change.label, s.event.issue.Number, err)
 			}
+			s.status("Issue #%d: added %q.", s.event.issue.Number, change.label)
 			continue
 		}
-		if _, err := s.client.Issues.RemoveLabelForIssue(ctx, s.owner, s.repository, s.event.issue.Number, change.label); err != nil &&
-			!contribution.IsNotFound(err) {
+		s.status("Issue #%d: removing %q.", s.event.issue.Number, change.label)
+		_, err := s.client.Issues.RemoveLabelForIssue(ctx, s.owner, s.repository, s.event.issue.Number, change.label)
+		if contribution.IsNotFound(err) {
+			s.status("Issue #%d: removal of %q returned not found.", s.event.issue.Number, change.label)
+		} else if err != nil {
 			return fmt.Errorf("remove %q label from issue #%d: %w", change.label, s.event.issue.Number, err)
+		} else {
+			s.status("Issue #%d: removed %q.", s.event.issue.Number, change.label)
 		}
 	}
 	return nil

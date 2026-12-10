@@ -16,10 +16,8 @@ import (
 	"flock/internal/certs"
 	"flock/internal/dns"
 	"flock/internal/node"
+	"flock/internal/paths"
 )
-
-// serviceStarts says when the LaunchAgent starts the daemon.
-const serviceStarts = "at login"
 
 const (
 	launchLabel   = "dev.flock.daemon"
@@ -29,10 +27,11 @@ const (
 	appExecutable = "FlockBar"
 )
 
-// shellProfiles are the profiles addToShellPath writes to (~/.zshrc always, ~/.bash_profile if present).
+// shellProfiles are the profiles addToShellPath writes to (.zshrc always, in $ZDOTDIR if that is
+// set, and ~/.bash_profile if present).
 var shellProfiles = []string{".zshrc", ".bash_profile"}
 
-// addToShellPath prepends dirs, in this order, in ~/.zshrc (and ~/.bash_profile if present): a
+// addToShellPath prepends dirs, in this order, in .zshrc (and ~/.bash_profile if present): a
 // marked export line, appended once and rewritten when the directories change.
 func addToShellPath(dirs ...string) error {
 	home, err := os.UserHomeDir()
@@ -46,7 +45,7 @@ func addToShellPath(dirs ...string) error {
 	}
 	export := fmt.Sprintf("export PATH=%s:\"$PATH\"", strings.Join(quoted, ":"))
 	for _, name := range shellProfiles {
-		path := filepath.Join(home, name)
+		path := profilePath(home, name)
 		data, err := os.ReadFile(path)
 		if err != nil && name != ".zshrc" {
 			continue
@@ -87,8 +86,7 @@ func removeFromShellProfiles() (bool, error) {
 		return false, err
 	}
 	removed := false
-	for _, name := range shellProfiles {
-		path := filepath.Join(home, name)
+	for _, path := range profileFiles(home, shellProfiles) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -118,7 +116,21 @@ func removeFromShellProfiles() (bool, error) {
 	return removed, nil
 }
 
+// plistPath is the daemon's agent, in Flock's data dir. Not in ~/Library/LaunchAgents: launchd would
+// load it at every login, and Flock starts at login only when its app opens then (its "Launch at
+// login"), which runs `flock start`. Loaded by `flock start`, the agent keeps the daemon running
+// until `flock stop` or the end of the session.
 func plistPath() (string, error) {
+	root, err := paths.Root()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, launchLabel+".plist"), nil
+}
+
+// legacyPlistPath is where Flock 1.3 and earlier put the agent, which launchd loaded at every login.
+// `flock install` moves it to plistPath.
+func legacyPlistPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -126,13 +138,22 @@ func plistPath() (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", launchLabel+".plist"), nil
 }
 
-// installService registers a LaunchAgent that keeps `flock daemon` running for this user.
+// installedPlist is the agent `flock install` wrote: at plistPath, or until the next install at
+// legacyPlistPath; "" without one.
+func installedPlist() string {
+	for _, find := range []func() (string, error){plistPath, legacyPlistPath} {
+		if path, err := find(); err == nil && fileExists(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// installService writes the LaunchAgent that keeps `flock daemon` running for this user while
+// Flock is on, and loads it.
 func installService(root, bin string) error {
 	path, err := plistPath()
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 
@@ -166,8 +187,21 @@ func installService(root, bin string) error {
 
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	stopService(domain)
+	if legacy, err := legacyPlistPath(); err == nil {
+		if err := os.Remove(legacy); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	// An update of a stopped Flock leaves it stopped: `flock start` loads the agent.
+	if isStopped(root) {
+		return nil
+	}
+	return bootstrapService(domain, path)
+}
 
-	// bootout returns before launchd has fully released the job, so bootstrap can briefly fail with EIO.
+// bootstrapService loads the agent. bootout returns before launchd has fully released the job, so
+// bootstrap can briefly fail with EIO right after it.
+func bootstrapService(domain, path string) error {
 	var lastErr error
 	for range 20 {
 		out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput()
@@ -188,14 +222,9 @@ func launchdPath(root string) string {
 		"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
 }
 
-// serviceInstalled reports whether the daemon's LaunchAgent is registered.
+// serviceInstalled reports whether the daemon's LaunchAgent is written.
 func serviceInstalled() bool {
-	path, err := plistPath()
-	if err != nil {
-		return false
-	}
-	_, err = os.Stat(path)
-	return err == nil
+	return installedPlist() != ""
 }
 
 // stopService unloads the agent and waits until launchd forgets it.
@@ -210,13 +239,15 @@ func stopService(domain string) {
 }
 
 func uninstallService() error {
-	path, err := plistPath()
-	if err != nil {
-		return err
-	}
 	stopService("gui/" + strconv.Itoa(os.Getuid()))
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, find := range []func() (string, error){plistPath, legacyPlistPath} {
+		path, err := find()
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -487,11 +518,42 @@ func appDirs() []string {
 	}
 }
 
-// restartService makes launchd kill and relaunch the daemon.
-func restartService() error {
+// stayStopped unloads the agent a stopped Flock was started by (at login): launchd would start a
+// daemon that only exits again and again (KeepAlive). Unloading ends this process.
+func stayStopped(root string) {
+	// Not for a daemon run by hand, or when `flock start` came in between.
+	if os.Getenv("XPC_SERVICE_NAME") != launchLabel || !isStopped(root) {
+		return
+	}
+	_ = exec.Command("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchLabel).Run()
+}
+
+// serviceUnloaded reports whether launchd doesn't have the agent, so no daemon is starting.
+func serviceUnloaded() bool {
+	return exec.Command("launchctl", "print", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchLabel).Run() != nil
+}
+
+// stopDaemon unloads the agent, which stops the daemon and everything it runs (launchd asks the
+// daemon to end, and it stops its services), until restartService loads it again.
+func stopDaemon() error {
 	target := "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchLabel
+	stopService("gui/" + strconv.Itoa(os.Getuid()))
+	if exec.Command("launchctl", "print", target).Run() == nil {
+		return fmt.Errorf("launchd did not unload %s — see `flock logs daemon`", launchLabel)
+	}
+	return nil
+}
+
+// restartService makes launchd kill and relaunch the daemon, or loads the agent after `flock stop`.
+func restartService() error {
+	domain := "gui/" + strconv.Itoa(os.Getuid())
+	target := domain + "/" + launchLabel
 	if err := exec.Command("launchctl", "print", target).Run(); err != nil {
-		return fmt.Errorf("the background daemon is not installed — run `flock install`")
+		path := installedPlist()
+		if path == "" {
+			return fmt.Errorf("the background daemon is not installed — run `flock install`")
+		}
+		return bootstrapService(domain, path)
 	}
 	if out, err := exec.Command("launchctl", "kickstart", "-k", target).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl kickstart: %v: %s", err, out)

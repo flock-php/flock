@@ -17,6 +17,7 @@ internal sealed partial class SetupWindow : FlockWindow
     private string defaultPhp = "", defaultNode = "";
     private string? dnsWarning;
     private string output = "";
+    private bool declined;
     private bool sawDefaults;
     private Stage stage;
     private string? startupProblem;
@@ -99,7 +100,6 @@ internal sealed partial class SetupWindow : FlockWindow
                 break;
             case Stage.Failed:
             {
-                var declined = output.Contains("administrator permission was declined", StringComparison.Ordinal);
                 FailedMessage.Text = declined
                     ? Strings.Setup_Declined
                     : Strings.Setup_Failed;
@@ -135,6 +135,7 @@ internal sealed partial class SetupWindow : FlockWindow
             LogText.Text = output.TrimEnd();
         }, retry: retry);
         output = result.Output;
+        declined = result.PermissionDeclined;
         LogText.Text = output;
 
         model.NeedsSetup = !await model.Installation.IsSetUpAsync();

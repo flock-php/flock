@@ -12,26 +12,38 @@ public struct Installation: Sendable {
     public var installedFlock: URL
     /// The daemon's LaunchAgent, written by `flock install`.
     public var launchAgent: URL
+    /// Where Flock 1.3 and earlier put the agent; the next `flock install` (an update) moves it.
+    public var legacyLaunchAgent: URL?
 
-    public init(bundledFlock: URL?, installedFlock: URL = FlockPaths.flockBinary, launchAgent: URL = Installation.defaultLaunchAgent) {
+    public init(
+        bundledFlock: URL?, installedFlock: URL = FlockPaths.flockBinary, launchAgent: URL = Installation.defaultLaunchAgent,
+        legacyLaunchAgent: URL? = nil
+    ) {
         self.bundledFlock = bundledFlock
         self.installedFlock = installedFlock
         self.launchAgent = launchAgent
+        self.legacyLaunchAgent = legacyLaunchAgent
     }
 
     /// The installation of the running app.
     public static var current: Installation {
         let bundled = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("flock")
-        return Installation(bundledFlock: bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil })
+        return Installation(
+            bundledFlock: bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil },
+            legacyLaunchAgent: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/dev.flock.daemon.plist")
+        )
     }
 
+    /// In Flock's data dir, where `flock start` loads it from (plistPath in internal/cli/install_darwin.go).
     public static var defaultLaunchAgent: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/dev.flock.daemon.plist")
+        FlockPaths.root.appendingPathComponent("dev.flock.daemon.plist")
     }
 
-    /// The CLI is installed and the daemon is registered to start at login.
+    /// The CLI is installed and the daemon's agent is written.
     public var isSetUp: Bool {
-        FileManager.default.fileExists(atPath: installedFlock.path) && FileManager.default.fileExists(atPath: launchAgent.path)
+        let files = FileManager.default
+        return files.fileExists(atPath: installedFlock.path)
+            && [launchAgent, legacyLaunchAgent].contains { $0.map { files.fileExists(atPath: $0.path) } ?? false }
     }
 
     /// Flock isn't set up for this user yet, and this app can do it.
@@ -59,14 +71,17 @@ public struct Installation: Sendable {
     public struct Result: Sendable, Equatable {
         public var ok: Bool
         public var output: String
+        /// The CLI's exit status.
+        public var status: Int32
 
-        public init(ok: Bool, output: String) {
+        public init(ok: Bool, output: String, status: Int32 = 1) {
             self.ok = ok
             self.output = output
+            self.status = status
         }
 
-        /// The password dialog was cancelled (runPrivileged in internal/cli/install_darwin.go).
-        public var permissionDeclined: Bool { output.contains("administrator permission was declined") }
+        /// The password dialog was cancelled: flock exits with exitDeclined (internal/cli/exitcodes.go).
+        public var permissionDeclined: Bool { status == 4 }
     }
 
     /// Runs `flock install` from the bundled CLI, passing each output line to onLine.
@@ -191,7 +206,7 @@ public struct Installation: Sendable {
             process.terminationHandler = { process in
                 // Wait for the pipe to drain: the handler sees end-of-file once the CLI's output is read.
                 collector.waitUntilFinished()
-                continuation.resume(returning: Result(ok: process.terminationStatus == 0, output: collector.output))
+                continuation.resume(returning: Result(ok: process.terminationStatus == 0, output: collector.output, status: process.terminationStatus))
             }
             do {
                 try process.run()

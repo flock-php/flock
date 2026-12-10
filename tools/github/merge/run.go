@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 
 	"github.com/google/go-github/v93/github"
+
+	"flock/tools/github/contribution"
 )
 
 var mergeQueueRef = regexp.MustCompile(`/pr-(\d+)-[0-9a-f]+$`)
@@ -31,6 +34,7 @@ type state struct {
 	event      mergeGroupEvent
 	runID      int64
 	number     int
+	status     func(string, ...any)
 
 	observed struct {
 		enqueuer string
@@ -43,15 +47,16 @@ type state struct {
 	}
 }
 
-func Run(ctx context.Context, client *github.Client, owner, repository string, data []byte, runIDValue string) error {
+func Run(ctx context.Context, client *github.Client, owner, repository string, data []byte, runIDValue string, out ...io.Writer) error {
 	current, err := newState(client, owner, repository, data, runIDValue)
 	if err != nil {
 		return err
 	}
+	current.status = contribution.Status(out...)
+	current.status("Checking merge queue entry for PR #%d.", current.number)
 	if err := current.observe(ctx); err != nil {
 		return err
 	}
-	current.plan()
 	if err := current.apply(ctx); err != nil {
 		return err
 	}
@@ -92,14 +97,20 @@ func (s *state) observe(ctx context.Context) error {
 	}
 	s.observed.enqueuer = enqueuer
 	s.observed.role = permission.GetRoleName()
-	if s.observed.role == "admin" || s.observed.role == "maintain" {
+	s.plan()
+	if s.decision.allowed {
+		s.status("PR #%d: allowing the queue entry because @%s has the %q role.", s.number, enqueuer, s.observed.role)
 		return nil
 	}
-	runs, err := listCancellableRuns(ctx, s.client, s.owner, s.repository, s.event.HeadSHA, s.runID)
+	s.status("PR #%d: rejecting the queue entry because @%s has the %q role; admin or maintain is required.", s.number, enqueuer, s.observed.role)
+	runs, err := s.listCancellableRuns(ctx)
 	if err != nil {
 		return err
 	}
 	s.observed.cancel = runs
+	if len(runs) == 0 {
+		s.status("PR #%d: no other active merge-group runs to cancel.", s.number)
+	}
 	return nil
 }
 
@@ -111,17 +122,21 @@ func (s *state) apply(ctx context.Context) error {
 	if s.decision.allowed {
 		return nil
 	}
+	s.status("PR #%d: posting the merge queue rejection comment.", s.number)
 	if _, _, err := s.client.Issues.CreateComment(ctx, s.owner, s.repository, s.number, github.IssueCommentRequest{
 		Body: fmt.Sprintf("Only a repository admin or maintainer can merge, so this was taken out of the merge queue (queued by @%s). A maintainer will merge it.", s.observed.enqueuer),
 	}); err != nil {
 		return fmt.Errorf("create merge queue comment on pull request #%d: %w", s.number, err)
 	}
+	s.status("PR #%d: posted the merge queue rejection comment.", s.number)
 	for _, id := range s.observed.cancel {
+		s.status("PR #%d: requesting cancellation of workflow run %d.", s.number, id)
 		if _, err := s.client.Actions.CancelWorkflowRunByID(ctx, s.owner, s.repository, id); err != nil {
 			if _, ok := errors.AsType[*github.AcceptedError](err); !ok {
 				return fmt.Errorf("cancel run %d: %w", id, err)
 			}
 		}
+		s.status("PR #%d: cancellation request accepted for workflow run %d.", s.number, id)
 	}
 	return nil
 }
@@ -174,22 +189,27 @@ func mergeQueueEnqueuer(ctx context.Context, client *github.Client, owner, repos
 	return entry.Enqueuer.Login, nil
 }
 
-func listCancellableRuns(ctx context.Context, client *github.Client, owner, repository, headSHA string, runID int64) ([]int64, error) {
+func (s *state) listCancellableRuns(ctx context.Context) ([]int64, error) {
 	options := &github.ListWorkflowRunsOptions{
-		Event: "merge_group", HeadSHA: headSHA, ListOptions: github.ListOptions{PerPage: 100},
+		Event: "merge_group", HeadSHA: s.event.HeadSHA, ListOptions: github.ListOptions{PerPage: 100},
 	}
 	var ids []int64
 	for {
-		runs, response, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repository, options)
+		runs, response, err := s.client.Actions.ListRepositoryWorkflowRuns(ctx, s.owner, s.repository, options)
 		if err != nil {
 			return nil, fmt.Errorf("list merge-group workflow runs: %w", err)
 		}
 		if runs != nil {
 			for _, run := range runs.WorkflowRuns {
-				if run.GetID() == runID || run.GetStatus() == "completed" {
-					continue
+				switch {
+				case run.GetID() == s.runID:
+					s.status("PR #%d: keeping workflow run %d because it is the current run.", s.number, run.GetID())
+				case run.GetStatus() == "completed":
+					s.status("PR #%d: skipping workflow run %d because it already completed.", s.number, run.GetID())
+				default:
+					s.status("PR #%d: selected workflow run %d for cancellation; status is %q.", s.number, run.GetID(), run.GetStatus())
+					ids = append(ids, run.GetID())
 				}
-				ids = append(ids, run.GetID())
 			}
 		}
 		if response == nil || response.NextPage == 0 {

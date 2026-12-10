@@ -3,16 +3,20 @@ package issue
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/google/go-github/v93/github"
 
 	"flock/tools/github/contribution"
 )
 
-func Assignment(ctx context.Context, client *github.Client, owner, repository string, data []byte) error {
-	current, err := newState(client, owner, repository, data)
+func Assignment(ctx context.Context, client *github.Client, owner, repository string, data []byte, out ...io.Writer) error {
+	current, err := newState(client, owner, repository, data, out...)
 	if err != nil {
 		return err
+	}
+	if !current.handles("assigned") {
+		return nil
 	}
 	if err := current.observeAssignment(ctx); err != nil {
 		return err
@@ -27,13 +31,18 @@ func (s *state) observeAssignment(ctx context.Context) error {
 	}
 	item, _, err := s.client.Issues.Get(ctx, s.owner, s.repository, s.event.issue.Number)
 	if contribution.IsNotFound(err) {
+		s.status("Skipping assignment cleanup: issue #%d was not found.", s.event.issue.Number)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read assigned issue #%d: %w", s.event.issue.Number, err)
 	}
 	s.observed.issue = contribution.IssueFromGitHub(item)
-	if s.observed.issue == nil || len(s.observed.issue.Assignees) == 0 || !s.observed.issue.HasLabel(contribution.ClaimedLabel) {
+	if s.observed.issue == nil {
+		s.status("Skipping assignment cleanup: GitHub returned no issue for #%d.", s.event.issue.Number)
+		return nil
+	}
+	if len(s.observed.issue.Assignees) == 0 || !s.observed.issue.HasLabel(contribution.ClaimedLabel) {
 		return nil
 	}
 	claims, err := findIssueClaims(ctx, s.client, s.owner, s.repository, s.event.issue.Number)
@@ -46,13 +55,28 @@ func (s *state) observeAssignment(ctx context.Context) error {
 
 func (s *state) planAssignment() {
 	item := s.observed.issue
-	if s.event.action != "assigned" || item == nil || len(item.Assignees) == 0 {
+	if s.event.action != "assigned" || item == nil {
+		return
+	}
+	if len(item.Assignees) == 0 {
+		s.status("Skipping assignment cleanup: issue #%d has no current assignees.", item.Number)
 		return
 	}
 	if item.HasLabel(contribution.HelpWantedLabel) {
+		s.status("Issue #%d: removing %q because the issue is assigned.", item.Number, contribution.HelpWantedLabel)
 		s.changes = append(s.changes, labelChange{label: contribution.HelpWantedLabel})
+	} else {
+		s.status("Issue #%d: %q is already absent.", item.Number, contribution.HelpWantedLabel)
 	}
-	if item.HasLabel(contribution.ClaimedLabel) && len(s.observed.claims) != 0 && !contribution.HasAssignedClaimAuthor(item, s.observed.claims) {
+	switch {
+	case !item.HasLabel(contribution.ClaimedLabel):
+		s.status("Issue #%d: %q is already absent.", item.Number, contribution.ClaimedLabel)
+	case len(s.observed.claims) == 0:
+		s.status("Issue #%d: keeping %q because there are no recorded claims.", item.Number, contribution.ClaimedLabel)
+	case contribution.HasAssignedClaimAuthor(item, s.observed.claims):
+		s.status("Issue #%d: keeping %q because a claim author is still assigned.", item.Number, contribution.ClaimedLabel)
+	default:
+		s.status("Issue #%d: removing %q because none of the claim authors are assigned.", item.Number, contribution.ClaimedLabel)
 		s.changes = append(s.changes, labelChange{label: contribution.ClaimedLabel})
 	}
 }

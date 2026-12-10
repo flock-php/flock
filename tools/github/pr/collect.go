@@ -85,7 +85,7 @@ func (s *state) collectGate(ctx context.Context) error {
 		return err
 	}
 	pullRequest := s.observed.pullRequest
-	if pullRequest == nil || bypassesGate(pullRequest) || pullRequest.Merged {
+	if pullRequest == nil || contribution.BypassesGate(pullRequest) || pullRequest.Merged {
 		return nil
 	}
 	if pullRequest.State == "closed" {
@@ -239,9 +239,21 @@ func (s *state) loadApprovalInputs(ctx context.Context) error {
 			return err
 		}
 		approved, _ := s.approval()
-		if approved != nil || exempt || attempt >= 2 || (s.event.action != "opened" && !(s.event.action == "edited" && s.event.bodyEdited)) {
+		if approved != nil {
 			return nil
 		}
+		switch {
+		case exempt:
+			s.status("PR #%d: no linked-issue retry needed because the changed paths are exempt.", s.event.number)
+			return nil
+		case attempt >= 2:
+			s.status("PR #%d: no linked issue qualified after %d checks.", s.event.number, attempt+1)
+			return nil
+		case s.event.action != "opened" && !(s.event.action == "edited" && s.event.bodyEdited):
+			s.status("PR #%d: no linked-issue retry for action %q (body edited: %t).", s.event.number, s.event.action, s.event.bodyEdited)
+			return nil
+		}
+		s.status("PR #%d: no linked issue qualified on check %d; checking again in %s.", s.event.number, attempt+1, gateRetryDelay)
 		if err := wait(ctx, gateRetryDelay); err != nil {
 			return err
 		}

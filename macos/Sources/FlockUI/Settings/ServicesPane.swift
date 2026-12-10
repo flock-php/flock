@@ -25,8 +25,8 @@ struct ServicesPane: View {
             HStack(alignment: .bottom, spacing: 12) {
                 PaneHeader(title: "settings.pane.services", subtitle: "services.subtitle")
                 Picker("services.show", selection: $filter) {
-                    Text("common.installed").tag(ServiceFilter.installed)
                     Text("services.all").tag(ServiceFilter.all)
+                    Text("common.installed").tag(ServiceFilter.installed)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()

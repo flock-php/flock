@@ -46,6 +46,13 @@ func Socket(root string) string {
 	return filepath.Join(root, "flockd.sock")
 }
 
+// Stopped is the file that says the user turned Flock off (`flock stop`, the apps' switch and
+// Quit). While it exists, a daemon the system starts (at login, with the computer) doesn't run;
+// `flock start` and `flock restart` remove it. The apps read it to tell off from not responding.
+func Stopped(root string) string {
+	return filepath.Join(root, "stopped")
+}
+
 // Run is the directory for the services' unix sockets (PHP-FPM, MySQL/MariaDB, Postgres). Kept
 // short: AF_UNIX paths are limited to ~104 bytes on macOS.
 func Run(root string) string {

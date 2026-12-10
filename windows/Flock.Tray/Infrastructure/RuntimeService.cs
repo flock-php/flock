@@ -108,8 +108,20 @@ public sealed class RuntimeService
     public string Headline => IsUpdating ? Strings.Menu_Status_Updating
         : NeedsSetup ? Strings.Menu_Status_NotSetUp
         : Status is { } status ? $"{(status.IsDegraded ? Strings.Menu_Status_NeedsAttention : Strings.Menu_Status_Running)} · v{status.Version}"
+        : IsOff ? Strings.Menu_Status_Stopped
         : Strings.Menu_Status_NotRunning;
     public bool IsRunning => Status is not null;
+    /// <summary>The daemon doesn't answer because the user stopped Flock, not because something is wrong.</summary>
+    public bool IsOff => !IsRunning && File.Exists(FlockPaths.Stopped);
+
+    /// <summary>
+    /// Flock should run and doesn't: no answer for a while, though the user didn't stop it. Not at once:
+    /// a daemon that starts (at sign-in, beside the app) answers only after its first reload.
+    /// </summary>
+    public bool IsDown { get; private set; }
+
+    private static readonly TimeSpan DownAfter = TimeSpan.FromSeconds(10);
+    private DateTimeOffset? unansweredSince;
     public bool IsDegraded => Status?.IsDegraded ?? false;
     public UpdateService UpdateService { get; }
     public TimeProvider TimeProvider { get; }
@@ -181,21 +193,85 @@ public sealed class RuntimeService
         NotifyChanged();
     }
 
-    public async Task RestartAsync()
+    // Once the user quits, only the stop runs: a start beside it would leave Flock running.
+    public Task RestartAsync() => quitting ? Task.CompletedTask : RunLifecycleAsync("restart", Strings.App_CouldNotRestart);
+
+    /// <summary>Starts the daemon after <see cref="StopAsync" />.</summary>
+    public Task StartAsync() => quitting ? Task.CompletedTask : RunLifecycleAsync("start", Strings.App_CouldNotStart);
+
+    /// <summary>Stops the daemon and everything it runs until <see cref="StartAsync" /> or until the app is opened again (also at sign-in, when it opens then).</summary>
+    public Task StopAsync() => RunLifecycleAsync("stop", Strings.App_CouldNotStop);
+
+    /// <summary>
+    /// Opening the app starts Flock, also at sign-in when it opens then ("Open Flock at sign-in"): the
+    /// daemon doesn't start by itself. An update's `flock install` leaves a stopped Flock stopped, so
+    /// this waits for it.
+    /// </summary>
+    public async Task StartOnLaunchAsync()
+    {
+        while (IsUpdating)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+        }
+        if (NeedsSetup || quitting)
+        {
+            return;
+        }
+        await RefreshAsync();
+        // Not once the user quits meanwhile: a start beside the quit's stop would leave Flock running.
+        if (!IsRunning && !quitting)
+        {
+            await StartAsync();
+        }
+    }
+
+    /// <summary>The user is quitting: nothing starts Flock any more.</summary>
+    private bool quitting;
+
+    /// <summary>
+    /// Stops Flock for the user's Quit; the answer is why it could not be stopped, null when it was.
+    /// A start or restart that runs finishes first: stopping beside it would be ignored.
+    /// </summary>
+    public async Task<string?> StopForQuitAsync()
+    {
+        quitting = true;
+        // Also an update's `flock install`, which could start the daemon after the stop.
+        while (operations.IsRunning("lifecycle") || IsUpdating)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
+        if (await RunLifecycleAsync("stop", Strings.App_CouldNotStop))
+        {
+            return null;
+        }
+        // The quit may be cancelled: Flock is used on.
+        quitting = false;
+        return ActionError ?? Localization.Format(Strings.App_CouldNotStop, CommandLine("stop"));
+    }
+
+    /// <summary>How a lifecycle command runs, for messages: flock.exe here, or `flk` through wsl.exe.</summary>
+    private string CommandLine(string command)
+    {
+        var (fileName, arguments) = installation.Backend.Cli(command);
+        return string.Join(' ', arguments.Prepend(fileName));
+    }
+
+    /// <summary>Whether the command ran and succeeded; one that comes while another runs is ignored.</summary>
+    private async Task<bool> RunLifecycleAsync(string command, string error)
     {
         if (operations.IsRunning("lifecycle"))
         {
-            return;
+            return false;
         }
         IsRestarting = true;
         NotifyChanged();
         var outcome = await operations.RunMutationAsync("lifecycle", operationErrors, async token =>
         {
-            var (fileName, arguments) = installation.Backend.Cli("restart");
+            var (fileName, arguments) = installation.Backend.Cli(command);
             var result = await processRunner.RunAsync(fileName, arguments, TimeSpan.FromMinutes(2), token);
             if (!result.Succeeded)
             {
-                throw new FlockException(result.Output.Length == 0 ? Localization.Format(Strings.App_CouldNotRestart, string.Join(' ', arguments.Prepend(fileName))) : result.Output);
+                throw new FlockException(result.Output.Length == 0 ? Localization.Format(error, CommandLine(command)) : result.Output);
             }
         }, CancellationToken.None);
         ActionError = outcome switch
@@ -210,6 +286,7 @@ public sealed class RuntimeService
         {
             await RefreshAsync();
         }
+        return outcome is OperationOutcome.Succeeded;
     }
 
     // Paths come from the daemon: Linux paths when it runs in WSL, opened through the distro's share.
@@ -249,7 +326,19 @@ public sealed class RuntimeService
     {
         if (status is null)
         {
-            var changed = Error != statusPolling.LastError;
+            var now = TimeProvider.GetUtcNow();
+            if (NeedsSetup || IsRestarting || IsUpdating || File.Exists(FlockPaths.Stopped))
+            {
+                // Nothing is expected to answer; the wait starts when one is.
+                unansweredSince = null;
+            }
+            else
+            {
+                unansweredSince ??= now;
+            }
+            var down = unansweredSince is { } since && now - since >= DownAfter;
+            var changed = Error != statusPolling.LastError || down != IsDown;
+            IsDown = down;
             Error = statusPolling.LastError;
             Status = null;
             if (changed)
@@ -281,6 +370,8 @@ public sealed class RuntimeService
         var previous = Status;
         Status = fresh;
         Error = null;
+        unansweredSince = null;
+        IsDown = false;
         if (fresh.Channel != Preferences.Snapshot.Channel)
         {
             _ = Preferences.UpdateAsync(value => value with { Channel = fresh.Channel });

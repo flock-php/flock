@@ -3,6 +3,7 @@ package issue
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/google/go-github/v93/github"
@@ -25,10 +26,13 @@ func triageDecisionFor(item contribution.Issue, permission string) triageDecisio
 	return triageNeedsTriage
 }
 
-func Triage(ctx context.Context, client *github.Client, owner, repository string, data []byte) error {
-	current, err := newState(client, owner, repository, data)
+func Triage(ctx context.Context, client *github.Client, owner, repository string, data []byte, out ...io.Writer) error {
+	current, err := newState(client, owner, repository, data, out...)
 	if err != nil {
 		return err
+	}
+	if !current.handles("opened") {
+		return nil
 	}
 	if err := current.observeTriage(ctx); err != nil {
 		return err
@@ -43,6 +47,7 @@ func (s *state) observeTriage(ctx context.Context) error {
 	}
 	item, _, err := s.client.Issues.Get(ctx, s.owner, s.repository, s.event.issue.Number)
 	if contribution.IsNotFound(err) {
+		s.status("Skipping triage: issue #%d was not found.", s.event.issue.Number)
 		s.event.issue = contribution.Issue{}
 		return nil
 	}
@@ -51,6 +56,7 @@ func (s *state) observeTriage(ctx context.Context) error {
 	}
 	current := contribution.IssueFromGitHub(item)
 	if current == nil {
+		s.status("Issue #%d: no current issue returned; using the event snapshot for triage.", s.event.issue.Number)
 		return nil
 	}
 	s.event.issue = *current
@@ -66,12 +72,23 @@ func (s *state) planTriage() {
 	if s.event.action != "opened" || s.event.issue.Number == 0 {
 		return
 	}
-	for _, label := range issuePlatforms(s.event.issue.Body) {
+	labels := issuePlatforms(s.event.issue.Body)
+	if len(labels) == 0 {
+		s.status("Issue #%d: no supported platform matched the issue form.", s.event.issue.Number)
+	} else {
+		s.status("Issue #%d: selected platform labels %q from the issue form.", s.event.issue.Number, labels)
+	}
+	for _, label := range labels {
 		s.changes = append(s.changes, labelChange{add: true, label: label})
 	}
 	s.decision.triage = triageDecisionFor(s.event.issue, s.observed.permission)
+	s.status("Issue #%d: author @%s has type %q, association %q, and repository permission %q.",
+		s.event.issue.Number, s.event.issue.User.Login, s.event.issue.User.Type, s.event.issue.AuthorAssociation, s.observed.permission)
 	if s.decision.triage == triageNeedsTriage {
+		s.status("Issue #%d: needs triage; the author does not qualify for a bypass.", s.event.issue.Number)
 		s.changes = append(s.changes, labelChange{add: true, label: "needs triage"})
+	} else {
+		s.status("Issue #%d: skipping the %q label; the author qualifies for a triage bypass.", s.event.issue.Number, "needs triage")
 	}
 }
 

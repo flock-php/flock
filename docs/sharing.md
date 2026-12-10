@@ -56,6 +56,12 @@ This works with Laravel's Vite plugin and its default `public/build` folder. Wit
 
 A [Node.js app](node.md#nodejs-apps) has no build to share: visitors reach its dev server, so they see changes right away, hot reload included. They also see what the dev server shows when something breaks, such as its error overlay and your source code, and Flock says so when you share. Dotfiles such as `.env` and `.git` stay blocked. The dev server keeps running while the share does.
 
+## Rust and Go apps
+
+A [Rust](rust.md) or [Go](go.md) app is shared like a PHP site: visitors get the production build of its assets, never the Vite dev server, and Flock runs `npm run build` first when the build is missing or out of date. The app's own server answers them, and it keeps running while the share does.
+
+The app is one process for you and your visitors, so Flock can't switch debug mode off for them alone. Instead it replaces every failure (a response with a 5xx status) with a plain "Server Error" for visitors, which is where debug mode shows the error and your source code. With **Show error details to visitors** (`flock share --debug`), they get the app's own error pages.
+
 ## What visitors can't see
 
 Your local app is set up for development, so Flock locks a few things down for shared requests:

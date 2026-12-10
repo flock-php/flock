@@ -81,7 +81,7 @@ Root: HKCU; Subkey: "Software\Classes\flock\shell\open\command"; ValueType: stri
 [Run]
 Filename: "{app}\FlockTray.exe"; Description: "{cm:Installer_OpenFlock}"; Flags: postinstall nowait skipifsilent
 ; The app updates itself by running this installer silently with /RELAUNCH; it starts again quietly.
-Filename: "{app}\FlockTray.exe"; Parameters: "--background"; Flags: nowait; Check: HasParam('/RELAUNCH')
+Filename: "{app}\FlockTray.exe"; Parameters: "--background --updated"; Flags: nowait; Check: HasParam('/RELAUNCH')
 
 [Code]
 // /PURGE: the app's uninstall dialog, when the user also wants their data deleted.

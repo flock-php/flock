@@ -41,6 +41,7 @@ struct PanelView: View {
         }
         .padding(14)
         .frame(width: 340)
+        .background(PanelShrinker())
         .onAppear { model.refreshSetup() }
     }
 
@@ -62,8 +63,7 @@ struct PanelView: View {
     private var header: some View {
         HStack(spacing: 8) {
             LogoMark(mode: model.logoMark, size: 24)
-                // The stopped image is already dimmed.
-                .foregroundStyle(model.isRunning && model.isDegraded ? Color.flockEmber : Color.flockMark)
+                .foregroundStyle(Color.flockMark)
             VStack(alignment: .leading, spacing: 1) {
                 Text("common.flock").font(.headline)
                 Text(model.headline).font(.caption).foregroundStyle(.secondary)
@@ -71,6 +71,14 @@ struct PanelView: View {
             Spacer()
             if model.isRestarting || model.isUpdating {
                 ProgressView().controlSize(.small)
+            }
+            // Flock's on/off switch: off stops the daemon and everything it runs.
+            if !model.needsSetup {
+                Toggle("common.flock", isOn: Binding(get: { model.isRunning }, set: { on in Task { on ? await model.start() : await model.stop() } }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(model.isRestarting || model.isUpdating)
             }
         }
     }
@@ -199,10 +207,10 @@ struct PanelView: View {
     private func toggles(_ status: Status) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { status.xdebug }, set: { on in Task { await model.setXdebug(on) } })) {
-                Label("common.xdebug", systemImage: "ladybug")
+                Label("common.xdebug", systemImage: "ladybug").frame(maxWidth: .infinity, alignment: .leading)
             }
             Toggle(isOn: Binding(get: { status.dumps }, set: { on in Task { await model.setDumps(on) } })) {
-                Label("menu.capture_dumps_and_queries", systemImage: "tray.and.arrow.down")
+                Label("menu.capture_dumps_and_queries", systemImage: "tray.and.arrow.down").frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .toggleStyle(.switch)
@@ -236,17 +244,12 @@ struct PanelView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(model.isUpdating ? String(localized: "menu.updating") : model.error ?? String(localized: "app.not_running"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("menu.start_flock") {
-                    Task { await model.restart() }
-                }
-                .disabled(model.isRestarting || model.isUpdating)
-            }
+        } else if model.isDown {
+            // Not stopped by the user, and still no answer: say why.
+            Text(model.error ?? String(localized: "app.not_running"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -264,12 +267,41 @@ struct PanelView: View {
                 .keyboardShortcut(",")
             }
             Spacer()
-            Button("menu.quit_flock_bar") {
+            // Stops the daemon and everything it runs first (AppDelegate.applicationShouldTerminate).
+            Button("menu.quit_flock") {
                 NSApp.terminate(nil)
             }
+            .disabled(model.isRestarting)
         }
         .buttonStyle(.borderless)
         .font(.callout)
+    }
+}
+
+/// Shrinks the panel's window to its content. MenuBarExtra grows an open window with its content
+/// but doesn't shrink it: stopping Flock while the panel is open would leave the short panel in the
+/// middle of the tall window. The window keeps its top edge, under the menu bar.
+private struct PanelShrinker: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Sizer() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    /// As large as the panel's content, which it is the background of.
+    private final class Sizer: NSView {
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            // Not while the window lays its views out.
+            DispatchQueue.main.async { [weak self] in self?.shrink() }
+        }
+
+        private func shrink() {
+            guard let window, frame.height > 0 else { return }
+            let height = window.frameRect(forContentRect: NSRect(origin: .zero, size: frame.size)).height
+            var target = window.frame
+            guard height < target.height - 0.5 else { return }
+            target.origin.y = target.maxY - height
+            target.size.height = height
+            window.setFrame(target, display: true)
+        }
     }
 }
 
@@ -423,10 +455,10 @@ private struct SiteRow: View {
                     Badge(text: "sites.shared", color: .green)
                         .help(site.share?.url ?? "")
                 }
-                if !site.isNode, site.server == .frankenphp {
+                if !site.hasDevServer, site.server == .frankenphp {
                     Badge(text: site.worker == .octane ? "common.octane" : "common.frankenphp", color: .secondary)
                 }
-                Text(site.isNode ? "common.nodejs_version \(site.node ?? "")" : "common.php_version \(site.php)")
+                Text(site.runtimeLabel)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -565,5 +597,16 @@ private struct ShortcutButton: View {
             .padding(.vertical, 6)
         }
         .buttonStyle(.bordered)
+    }
+}
+
+extension Status.Site {
+    /// What runs the site, with its version: "PHP 8.5", "Node.js 24", "Rust", "Go".
+    var runtimeLabel: String {
+        switch type {
+        case .php: String(localized: "common.php_version \(php)")
+        case .node: String(localized: "common.nodejs_version \(node ?? "")")
+        default: typeName
+        }
     }
 }

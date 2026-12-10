@@ -7,6 +7,8 @@ Flock is a free, open-source local development environment for Laravel on **Wind
 - **Sites**: every project is served on a `.test` domain, optionally over HTTPS with a locally trusted certificate.
 - **PHP**: versions 8.1 to 8.5 side by side (on Windows also 7.4 and 8.0), with the common extensions built in and Xdebug ready to switch on.
 - **Node.js**: official builds from Node 16 up, chosen per project from `.nvmrc` or `.flockrc`.
+- **Rust**: the Laravel CLI and the Rust toolchain for [Laravel for Rust](rust.md) apps. The toolchain is installed when you first need it.
+- **Go**: the Go toolchain for [Laravel for Go](go.md) apps, installed when you first need it too.
 - **Services**: PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis, Meilisearch, Typesense and RustFS.
 - **Tools**: a mail catcher, a `dump()` viewer, a Laravel log viewer and one-click Xdebug.
 
@@ -17,7 +19,7 @@ Flock is a single `flock` binary that runs as a small background service (the *d
 - An embedded [Caddy](https://caddyserver.com) web server listens on ports 80 and 443 and passes PHP requests to PHP-FPM (macOS and Linux) or a pool of `php-cgi` workers (Windows). A site can also run on [FrankenPHP](php.md#frankenphp), with Laravel Octane's worker mode if you like. For a Laravel app, Flock can run its [Reverb](php.md#laravel-reverb) server, reached at the site's own address.
 - An embedded DNS server answers for `*.test`, so new sites work immediately without editing your hosts file.
 - A local certificate authority issues HTTPS certificates. Its root is restricted to your local TLD, so it can't be used to impersonate real websites.
-- Small **shims** for `php`, `composer`, `node`, `npm`, `npx` and the database clients sit on your PATH and run the version that the current project uses.
+- Small **shims** for `php`, `composer`, `node`, `npm`, `npx`, `laravel`, `cargo`, `go` and the database clients sit on your PATH and run the version that the current project uses.
 
 On top of that, a native app (a menu bar app on macOS, a tray app on Windows, a window with a top bar icon on Linux) gives you a UI for sites, versions, services, mail, dumps and logs. Almost every action is also available as a [CLI command](cli.md).
 

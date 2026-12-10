@@ -80,10 +80,7 @@
             <StackPanel Style="{StaticResource DetailSectionStyle}">
                 <TextBlock Text="{l:Loc Key=Sites_Site}" Style="{StaticResource DetailHeadingStyle}" />
                 <settings:DetailField Label="{l:Loc Key=Sites_Type}">
-                    <ComboBox MinWidth="140" SelectedIndex="{Binding TypeIndex, Mode=TwoWay}" AutomationProperties.Name="{l:Loc Key=Sites_Type}">
-                        <ComboBoxItem Content="{l:Loc Key=Common_Php}" />
-                        <ComboBoxItem Content="{l:Loc Key=Common_Nodejs}" />
-                    </ComboBox>
+                    <ComboBox MinWidth="140" ItemsSource="{Binding TypeNames}" SelectedIndex="{Binding TypeIndex, Mode=TwoWay}" AutomationProperties.Name="{l:Loc Key=Sites_Type}" />
                 </settings:DetailField>
                 <settings:DetailField Label="{l:Loc Key=Common_Https}">
                     <ToggleSwitch IsOn="{Binding Secured, Mode=TwoWay}" MinWidth="0" AutomationProperties.Name="{l:Loc Key=Common_Https}" />

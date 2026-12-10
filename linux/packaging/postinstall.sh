@@ -7,6 +7,12 @@
 set -e
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
+  # Flock 1.3 and earlier started every user's daemon with the computer. Now it runs from
+  # `flk start` until `flk stop`, and the Flock app starts it at login when it opens then.
+  for link in /etc/systemd/system/multi-user.target.wants/flock@?*.service; do
+    [ -L "$link" ] || continue
+    systemctl disable "${link##*/}" || true
+  done
 fi
 /usr/libexec/flockphp/flock privileged-setup --repo auto --if-missing || echo "flockphp: could not add Flock's package repository" >&2
 # deb: configure <old version> on an upgrade; rpm: the number of installed versions (2 while upgrading).

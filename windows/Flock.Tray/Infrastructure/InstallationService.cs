@@ -1,6 +1,5 @@
 using Flock.Kit;
 using Flock.Tray.Features.Preferences;
-using Microsoft.Win32;
 
 namespace Flock.Tray.Infrastructure;
 
@@ -58,8 +57,8 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
             var outcome = await wsl.SetUpAsync(cancellationToken);
             // A declined prompt must not leave the app at "Not set up": the daemon serves the sites
             // either way, and the next start asks again. Any other failure is still not set up.
-            asked = !outcome.Ok && outcome.Output.Contains(WslWindowsSetup.Declined, StringComparison.Ordinal);
-            result = new CliProcessResult(true, outcome.Ok ? 0 : 1, outcome.Output);
+            asked = outcome.PermissionDeclined;
+            result = new CliProcessResult(true, outcome.Ok ? 0 : outcome.ExitCode, outcome.Output);
         }
         else if (Installation.BundledFlock is not { } bundled)
         {
@@ -88,7 +87,7 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
                 }
             }
         }
-        return new Installation.Result(result.Succeeded, result.Output);
+        return new Installation.Result(result.Succeeded, result.Output, result.ExitCode);
     }
 
     public async Task<bool> IsSetUpAsync(CancellationToken cancellationToken = default)
@@ -101,12 +100,10 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
         {
             return false;
         }
-        using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+        // Where a policy forbids scheduled tasks, `flock install` sets up flockd.exe without one.
+        if (File.Exists(Path.Combine(FlockPaths.Root, "bin", "flockd.exe")))
         {
-            if (key?.GetValue("Flock Daemon") is string)
-            {
-                return true;
-            }
+            return true;
         }
         var result = await processRunner.RunAsync("schtasks", new[] { "/Query", "/TN", "Flock Daemon" }, TimeSpan.FromSeconds(10), cancellationToken);
         return result.Succeeded;

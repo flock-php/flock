@@ -82,6 +82,8 @@ Flock tells Vite the app's domain and its subdomains, so Vite answers them; for 
 
 A Node.js app's git worktrees each run a dev server of their own, at their own address (see [Worktrees](worktrees.md)). Sharing one shows its dev server (see [Sharing](sharing.md)).
 
+A Laravel for Rust or for Go app is served the same way, with `laravel dev` as its dev server: see [Rust](rust.md) and [Go](go.md).
+
 For a server that isn't a project of yours, such as MinIO, a Docker container or a Go or Python app, use a [proxy](sites.md#proxying-a-local-service) instead.
 
 ## Global packages

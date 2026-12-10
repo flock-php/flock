@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"flock/internal/sitetype"
 )
 
 // Config is stored as JSON in <root>/config.json.
@@ -115,12 +117,15 @@ func (s *Services) SetRunning(id string, on bool) {
 	}
 }
 
-// Site is a directory served as <name>.<tld> and its subdomains (up to MaxDepth levels).
+// Site is a directory served as <name>.<tld>, or as its own Domain, and its subdomains (up to MaxDepth levels).
 type Site struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Type is what the site is: TypePHP or TypeNode. Sites stored before types existed have none,
-	// which means TypePHP (see Kind); Load fills it in, so they're saved with it.
+	// Domain is the domain the site is served as when it isn't <name>.<tld>, e.g.
+	// "filament.ui-playground.test" for the site filament-ui-playground (see SetDomain).
+	Domain string `json:"domain,omitempty"`
+	// Type is what the site is: TypePHP, TypeNode, TypeRust or TypeGo. Sites stored before types
+	// existed have none, which means TypePHP (see Kind); Load fills it in, so they're saved with it.
 	Type    string `json:"type,omitempty"`
 	PHP     string `json:"php,omitempty"`  // "8.5"; empty means Config.DefaultPHP
 	Node    string `json:"node,omitempty"` // major, e.g. "22"; empty means Config.DefaultNode
@@ -317,6 +322,9 @@ func (c *Config) Save(root string) error {
 
 // Domain is the primary hostname of a site.
 func (c *Config) Domain(s Site) string {
+	if s.Domain != "" {
+		return s.Domain
+	}
 	return s.Name + "." + c.TLD
 }
 
@@ -419,12 +427,11 @@ func (c *Config) Upsert(site Site) error {
 	if site.IsWorktree() {
 		return fmt.Errorf("%s is a git worktree of %s and uses its settings — change them on %s", site.Name, site.Parent, site.Parent)
 	}
-	switch site.Type {
-	case "":
+	switch {
+	case site.Type == "":
 		site.Type = DetectType(site.Path)
-	case TypePHP, TypeNode:
-	default:
-		return fmt.Errorf("unknown site type %q (php or node)", site.Type)
+	case !sitetype.Valid(site.Type):
+		return fmt.Errorf("unknown site type %q (%s)", site.Type, Types)
 	}
 	if _, ok := c.FindProxy(site.Name); ok {
 		return fmt.Errorf("%s is a proxy's name — remove it with `flock unproxy %s` first, or choose another name", site.Name, site.Name)

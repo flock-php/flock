@@ -99,18 +99,18 @@ struct WorktreeDetail: View {
                     Button(parent, action: selectParent).buttonStyle(.link)
                 }
                 field("versions.versions") {
-                    Text(worktree.isNode
-                         ? String(localized: "common.nodejs_version \(worktree.node ?? "")")
+                    Text(worktree.hasDevServer
+                         ? worktree.runtimeLabel
                          : String(localized: "common.php_version \(worktree.php)") + (worktree.node.map { " · " + String(localized: "common.nodejs_version \($0)") } ?? ""))
                 }
-                Text(worktree.isNode
+                Text(worktree.hasDevServer
                      ? "worktrees.uses_site_s_settings_node \(parent) \(parent)"
                      : "worktrees.worktree_uses_s_settings_its \(parent) \(parent)")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if worktree.isNode {
-                NodeDevServerSection(site: worktree)
+            if worktree.hasDevServer {
+                DevServerSection(site: worktree)
             }
             section("worktrees.new.database") {
                 field("worktrees.new.database") {

@@ -15,12 +15,13 @@ import (
 	"flock/tools/github/issue"
 	"flock/tools/github/merge"
 	"flock/tools/github/pr"
+	"flock/tools/github/pr_review"
 	"flock/tools/github/releasesync"
 )
 
 func main() {
 	if !validCommand(os.Args[1:]) {
-		fail(errors.New("usage: github pr | issue triage|assignment | merge | release-sync <pr-number> <milestone-number>"))
+		fail(errors.New("usage: github pr | pr-review | issue triage|assignment | merge | release-sync <pr-number> <milestone-number>"))
 	}
 	owner, repo, err := parseRepository(os.Getenv("GITHUB_REPOSITORY"))
 	if err != nil {
@@ -54,12 +55,14 @@ func main() {
 		err = pr.Run(ctx, client, owner, repo, event, os.Stdout)
 	case "issue":
 		if os.Args[2] == "triage" {
-			err = issue.Triage(ctx, client, owner, repo, event)
+			err = issue.Triage(ctx, client, owner, repo, event, os.Stdout)
 		} else {
-			err = issue.Assignment(ctx, client, owner, repo, event)
+			err = issue.Assignment(ctx, client, owner, repo, event, os.Stdout)
 		}
 	case "merge":
-		err = merge.Run(ctx, client, owner, repo, event, os.Getenv("GITHUB_RUN_ID"))
+		err = merge.Run(ctx, client, owner, repo, event, os.Getenv("GITHUB_RUN_ID"), os.Stdout)
+	case "pr-review":
+		err = pr_review.Run(ctx, client, owner, repo, event, os.Getenv("PR_REVIEW_EVENT_PATH"), os.Stdout)
 	}
 	if err != nil {
 		fail(err)
@@ -72,7 +75,7 @@ func validCommand(args []string) bool {
 		return err == nil
 	}
 	if len(args) == 1 {
-		return args[0] == "pr" || args[0] == "merge"
+		return args[0] == "pr" || args[0] == "pr-review" || args[0] == "merge"
 	}
 	return len(args) == 2 && args[0] == "issue" && (args[1] == "triage" || args[1] == "assignment")
 }

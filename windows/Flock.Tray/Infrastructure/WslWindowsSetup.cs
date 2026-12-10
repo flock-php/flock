@@ -156,7 +156,7 @@ public sealed partial class WslWindowsSetup(FlockBackend backend, string root, F
             _ = caLock;
             if (code is null)
             {
-                return new Installation.Result(false, $"Error: {Declined}");
+                return new Installation.Result(false, $"Error: {Declined}", 4);
             }
             if (code != 0)
             {

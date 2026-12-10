@@ -48,6 +48,11 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             return Self.respond
         }(seen)
 
+        if status < 0 {
+            client?.urlProtocol(self, didFailWithError: URLError(URLError.Code(rawValue: status)))
+            return
+        }
+
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(text.utf8))
@@ -337,5 +342,97 @@ struct ClientTests {
             "POST \(base)/sites/my%20app/boost",
         ])
         #expect(StubProtocol.requests.map(\.timeout) == [5, 30, 30, 120])
+    }
+
+    @Test func listsAppTemplatesAndFollowsACreation() async throws {
+        StubProtocol.reset { request in
+            if request.url.contains("/templates") {
+                return (200, #"{"templates":[{"key":"laravel-rust","name":"Laravel for Rust","site_type":"rust","requires_db":false},{"key":"wordpress","name":"WordPress","site_type":"php","requires_db":true}]}"#)
+            }
+            if request.method == "DELETE" { return (204, "") }
+            return request.method == "POST"
+                ? (200, #"{"name":"my-blog","path":"/Users/demo/Sites/My Blog","template":"wordpress","state":"running"}"#)
+                : (200, #"{"name":"my-blog","path":"/Users/demo/Sites/My Blog","template":"wordpress","state":"failed","error":"cancelled"}"#)
+        }
+        let client = client(try apiJSON(token: "t"))
+
+        let templates = try await client.appTemplates()
+        #expect(templates == [
+            AppTemplate(key: "laravel-rust", name: "Laravel for Rust", siteType: "rust"),
+            AppTemplate(key: "wordpress", name: "WordPress", siteType: "php", requiresDb: true),
+        ])
+
+        let started = try await client.createApp(CreateAppRequest(
+            name: "My Blog",
+            parentDir: "/Users/demo/Sites",
+            template: "wordpress",
+            dbService: "mysql",
+            secured: true
+        ))
+        #expect(started == AppJob(name: "my-blog", path: "/Users/demo/Sites/My Blog", state: "running"))
+        #expect(started.isRunning && !started.isDone)
+
+        let ended = try await client.appJob(started.name)
+        #expect(ended == AppJob(name: "my-blog", path: "/Users/demo/Sites/My Blog", state: "failed", error: "cancelled"))
+        #expect(!ended.isRunning && !ended.isDone)
+        try await client.cancelApp(started.name)
+
+        let base = "http://127.0.0.1:53531/v1"
+        #expect(StubProtocol.requests.map { "\($0.method) \($0.url)" } == [
+            "GET \(base)/apps/templates",
+            "POST \(base)/apps",
+            "GET \(base)/apps/my-blog",
+            "DELETE \(base)/apps/my-blog",
+        ])
+        let body = try JSONSerialization.jsonObject(with: Data(StubProtocol.requests[1].body.utf8)) as? [String: Any]
+        #expect(body?["name"] as? String == "My Blog")
+        #expect(body?["parent_dir"] as? String == "/Users/demo/Sites")
+        #expect(body?["template"] as? String == "wordpress")
+        #expect(body?["db_service"] as? String == "mysql")
+        #expect(body?["secured"] as? Bool == true)
+        #expect(body?["type"] == nil && body?["db"] == nil && body?["php"] == nil)
+    }
+
+    @Test func createAppDoesNotRetryTransportFailureAndPreserves401Retry() async throws {
+        StubProtocol.reset { _ in (URLError.Code.networkConnectionLost.rawValue, "") }
+        let path = try apiJSON(token: "old")
+        let transportClient = client(path)
+
+        await #expect(throws: FlockError.outcomeUnknown) {
+            try await transportClient.createApp(CreateAppRequest(name: "my-app", parentDir: "/Users/demo/Sites", template: "empty"))
+        }
+        #expect(StubProtocol.requests.count == 1)
+
+        StubProtocol.reset { request in
+            if request.authorization == "Bearer old" {
+                try? Data(#"{"url":"http://127.0.0.1:53531","token":"new"}"#.utf8).write(to: path)
+                return (401, #"{"error":"missing or invalid token"}"#)
+            }
+            return (200, #"{"name":"my-app","state":"running"}"#)
+        }
+        let authClient = client(path)
+        _ = try await authClient.createApp(CreateAppRequest(name: "my-app", parentDir: "/Users/demo/Sites", template: "empty"))
+        #expect(StubProtocol.requests.map(\.authorization) == ["Bearer old", "Bearer new"])
+    }
+
+    @Test func createAppValidateNameMatchesDaemonRules() {
+        #expect(CreateAppRequest.validateName("My Blog") == "my-blog")
+        #expect(CreateAppRequest.validateName("my_app_2") == "my-app-2")
+        #expect(CreateAppRequest.validateName("a..b") == "a--b")
+        #expect(CreateAppRequest.validateName(".con") == "con")
+        #expect(CreateAppRequest.validateName("Café App") == "caf--app")
+        let maxLabel = String(repeating: "a", count: 63)
+        #expect(CreateAppRequest.validateName(maxLabel) == maxLabel)
+        #expect(CreateAppRequest.validateName("--\(maxLabel)--") == maxLabel)
+
+        let badNames = [
+            "", ".", "..", "../x", "a/b", #"a\b"#, "a.",
+            "CON", "con.txt", "prn", "aux", "nul", "com1", "lpt9",
+            "foo:bar", "foo*bar", "foo?bar", #"foo"bar"#, "foo<bar", "foo>bar", "foo|bar",
+            " lead", "trail ", "---", String(repeating: "a", count: 64),
+        ]
+        for bad in badNames {
+            #expect(CreateAppRequest.validateName(bad) == nil)
+        }
     }
 }

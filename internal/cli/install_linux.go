@@ -22,9 +22,6 @@ import (
 	"flock/internal/node"
 )
 
-// serviceStarts says when the system unit starts the daemon.
-const serviceStarts = "with the computer"
-
 const (
 	profileMarker = "# Flock (added by `flock install`)"
 	managedMarker = "# Managed by Flock"
@@ -46,14 +43,15 @@ var (
 	}
 )
 
-// shellProfiles are the profiles addToShellPath writes to: ~/.bashrc always, ~/.zshrc if present.
+// shellProfiles are the profiles addToShellPath writes to: ~/.bashrc always, .zshrc if present (in
+// $ZDOTDIR if that is set).
 var shellProfiles = []string{".bashrc", ".zshrc"}
 
 // ---------------------------------------------------------------------------------------------
 // Shell PATH
 
 // addToShellPath prepends dirs, in this order, for every shell: a marked line in ~/.bashrc (and
-// ~/.zshrc if present), a file in fish's conf.d if fish is set up, and one in environment.d for
+// .zshrc if present), a file in fish's conf.d if fish is set up, and one in environment.d for
 // programs started from the desktop. The shell lines only apply while Flock's bin dir exists, so
 // a Flock removed without `flock uninstall` doesn't leave PATH pointing nowhere.
 func addToShellPath(dirs ...string) error {
@@ -68,7 +66,7 @@ func addToShellPath(dirs ...string) error {
 	}
 	line := fmt.Sprintf(`if [ -d %s ]; then export PATH=%s:"$PATH"; fi`, quoted[0], strings.Join(quoted, ":"))
 	for _, name := range shellProfiles {
-		path := filepath.Join(home, name)
+		path := profilePath(home, name)
 		if _, err := os.Stat(path); err != nil && name != ".bashrc" {
 			continue
 		}
@@ -139,8 +137,7 @@ func removeFromShellProfiles() (bool, error) {
 		return false, err
 	}
 	removed := false
-	for _, name := range shellProfiles {
-		path := filepath.Join(home, name)
+	for _, path := range profileFiles(home, shellProfiles) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -190,7 +187,9 @@ func dirExists(path string) bool {
 
 // unitTemplate is flock@.service, the daemon of the user it is instantiated for. A system unit
 // rather than a user one, so the daemon can be given CAP_NET_BIND_SERVICE for ports 80 and 443.
-// Where to find the user's flock and data dir is in each instance's drop-in (instanceDropIn).
+// Where to find the user's flock and data dir is in each instance's drop-in (instanceDropIn). It
+// isn't enabled (no [Install]): it runs from `flock start` until `flock stop`, and the Flock app
+// starts it at login when it opens then (its "Launch at login"). linux/packaging has a copy.
 const unitTemplate = `# Managed by Flock
 [Unit]
 Description=Flock local development environment for %i
@@ -201,9 +200,6 @@ User=%i
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
 `
 
 // serviceUser is the user whose daemon this flock manages, and so the unit's instance name.
@@ -318,7 +314,18 @@ func installService(root, _ string) error {
 	if !serviceInstalled() {
 		return fmt.Errorf("%s isn't set up — run `flock install` without --skip-privileged", unitName(name))
 	}
+	// An update of a stopped Flock leaves it stopped: `flock start` starts the unit.
+	if isStopped(root) {
+		return nil
+	}
 	return systemctl("restart", unitName(name))
+}
+
+// unitEnabled reports whether name's daemon starts with the computer, as Flock 1.3 and earlier set
+// it up.
+func unitEnabled(name string) bool {
+	out, _ := exec.Command("systemctl", "is-enabled", unitName(name)).Output()
+	return strings.TrimSpace(string(out)) == "enabled"
 }
 
 // serviceInstalled reports whether the user's daemon unit is set up.
@@ -337,6 +344,34 @@ func uninstallService() error {
 		return nil
 	}
 	return systemctl("stop", unitName(name))
+}
+
+// serviceUnloaded reports whether systemd doesn't run the unit (nor starts it), so no daemon is starting.
+func serviceUnloaded() bool {
+	name, err := serviceUser()
+	if err != nil {
+		return false
+	}
+	out, _ := exec.Command("systemctl", "is-active", unitName(name)).Output()
+	state := strings.TrimSpace(string(out))
+	return state == "inactive" || state == "failed"
+}
+
+// stopDaemon makes systemd stop the daemon (it asks the daemon to end, which stops its services)
+// until restartService starts it.
+func stopDaemon() error {
+	return uninstallService()
+}
+
+// stayStopped stops the unit a stopped Flock was started by (with the computer): systemd would
+// start a daemon that only exits again and again (Restart=always). Stopping ends this process.
+func stayStopped(root string) {
+	name, err := serviceUser()
+	// Not for a daemon run by hand, or when `flock start` came in between.
+	if err != nil || os.Getenv("INVOCATION_ID") == "" || !isStopped(root) {
+		return
+	}
+	_ = systemctl("stop", unitName(name))
 }
 
 // restartService makes systemd stop and start the daemon.
@@ -377,7 +412,7 @@ func ensurePrivileged(cmd *cobra.Command, s *state, _ string, ca *certs.CA) erro
 	bin := filepath.Join(s.root, "bin", exeName("flock"))
 	anchor := caAnchorPath(name)
 
-	ok := fileExists(templatePath()) &&
+	ok := fileExists(templatePath()) && !unitEnabled(name) &&
 		fileHas(dropInPath(name), instanceDropIn(s.root, bin)) &&
 		(fileHas(polkitRule, polkitRuleContent) || unreadable(polkitRule)) &&
 		dns.ResolvedProblem(s.cfg.TLD, s.cfg.Ports.DNS) == "" &&
@@ -549,8 +584,11 @@ func setupPrivileged(name, root, tld string, dnsPort int, caPath string) error {
 	if err := runRoot("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	if err := runRoot("systemctl", "enable", unitName(name)); err != nil {
-		return err
+	// Flock 1.3 and earlier enabled it, so it started with the computer.
+	if unitEnabled(name) {
+		if err := runRoot("systemctl", "disable", unitName(name)); err != nil {
+			return err
+		}
 	}
 
 	if !fileHas(dns.ResolvedFile(), dns.ResolvedContent(tld, dnsPort)) {

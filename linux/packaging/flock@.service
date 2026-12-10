@@ -8,6 +8,3 @@ User=%i
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=2
-
-[Install]
-WantedBy=multi-user.target

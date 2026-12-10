@@ -46,8 +46,8 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public bool HasUrl => site.Url is not null;
     public string Path => site.Path;
     public string OpenLabel => Localization.Format(Strings.Common_OpenTarget, site.Url ?? site.Domain);
-    public bool IsPhp => !site.IsNode;
-    public bool IsNode => site.IsNode;
+    public bool IsPhp => !site.HasDevServer;
+    public bool IsNode => site.HasDevServer;
     public bool CanRemove => !site.Parked;
     public string Problem => site.Problem ?? "";
 
@@ -56,7 +56,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public string PinPhpText => Localization.Format(Strings.Sites_PinPhpItem, site.Php);
     public bool ShowsPinNode => NodeMajor.Length > 0 && !(site.NodeSource == Status.VersionSource.Project && site.NodePinnedHere);
     public string PinNodeText => Localization.Format(Strings.Sites_PinNodeItem, NodeMajor);
-    public bool ShowsPinRoot => !site.IsNode && site.RootState is "" or Status.DocumentRootState.Empty && site.RootSource != Status.VersionSource.Project;
+    public bool ShowsPinRoot => !site.HasDevServer && site.RootState is "" or Status.DocumentRootState.Empty && site.RootSource != Status.VersionSource.Project;
     public string PinRootText => Localization.Format(Strings.Sites_PinRootItem, RootLabel(site.Root));
     public bool ShowsUnpinPhp => site.PhpPinnedHere;
     public string UnpinPhpText => Localization.Format(Strings.Sites_UnpinPhpItem, IOPath.GetFileName(site.PhpFile));
@@ -67,6 +67,10 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     private bool HasUnpins => ShowsUnpinPhp || ShowsUnpinNode || ShowsUnpinRoot;
     public bool ShowsMenuSeparator => HasPins && HasUnpins;
     public bool HasMenu => HasPins || HasUnpins;
+
+    // The types a site can be, in the order of the type picker's items: the daemon's list.
+    private List<Status.SiteTypeInfo> types = [];
+    public IReadOnlyList<string> TypeNames { get; private set; } = [];
 
     // Site: its type, HTTPS, the domains besides its own and the document root.
     public int TypeIndex
@@ -83,7 +87,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
             {
                 return;
             }
-            var change = value == 1 ? Status.SiteType.Node : Status.SiteType.Php;
+            var change = value < types.Count ? types[value].Key : Status.SiteType.Php;
             var name = site.Name;
             host.Start(name, () => host.UpdateSiteAsync(name, new SiteChange(Type: change), null), false);
         }
@@ -153,7 +157,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public VersionPickerViewModel Node { get; }
     public IReadOnlyList<HintViewModel> VersionHints { get; private set; } = [];
     public bool HasVersionHints => VersionHints.Count > 0;
-    public string VersionsNote => site.IsNode
+    public string VersionsNote => site.HasDevServer
         ? Strings.Sites_VersionsFootnoteNode
         : Strings.Sites_VersionsFootnote;
 
@@ -163,7 +167,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public ReverbSectionViewModel Reverb { get; }
 
     // Laravel Boost: the project uses it, and Flock's guideline is missing from it or outdated.
-    public bool ShowsBoost => !site.IsNode && site.Boost is Status.BoostState.Missing or Status.BoostState.Outdated;
+    public bool ShowsBoost => !site.HasDevServer && site.Boost is Status.BoostState.Missing or Status.BoostState.Outdated;
     private bool BoostMissing => site.Boost == Status.BoostState.Missing;
     public string BoostText => BoostMissing
         ? Strings.Sites_BoostMissing
@@ -176,7 +180,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public string WorktreesNote => Localization.Format(Strings.Worktrees_Explanation, site.Domain);
 
     /// <summary>The output shown: the dev server's of a Node.js site, else Reverb's.</summary>
-    public OutputSource? Output => site.IsNode ? DevServer.Output : Reverb.Output;
+    public OutputSource? Output => site.HasDevServer ? DevServer.Output : Reverb.Output;
 
     private string NodeMajor => Major(site.Node ?? "");
 
@@ -196,7 +200,9 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         Row = row;
         status = current;
         IsShown = true;
-        typeIndex = value.IsNode ? 1 : 0;
+        types = current?.SiteTypes ?? [];
+        TypeNames = Same(TypeNames, types.Select(type => type.Name).ToList());
+        typeIndex = Math.Max(0, types.FindIndex(type => type.Key == value.Type));
         typeShown = typeIndex;
         securedShown = row?.Secured ?? value.Secured;
 
@@ -230,7 +236,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         Reverb.Update(value, row, restartingReverb);
         Worktrees = (current?.WorktreesOf(value.Name) ?? []).Select(worktree => new WorktreeItemViewModel(host, worktree)).ToList();
 
-        Refresh(nameof(RootItems));
+        Refresh(nameof(TypeNames), nameof(RootItems));
     }
 
     private void SetVersion(SiteChange change, Func<Action?> draft)
