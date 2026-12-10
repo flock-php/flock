@@ -157,6 +157,9 @@ type Site struct {
 	// WebSocket and broadcast requests there. The port is kept while Reverb is off.
 	Reverb     bool `json:"reverb,omitempty"`
 	ReverbPort int  `json:"reverb_port,omitempty"`
+
+	// NoWorktrees turns off automatic discovery and serving of git worktrees of this site.
+	NoWorktrees bool `json:"no_worktrees,omitempty"`
 }
 
 // Servers and worker modes of a site (see Site.Server and Site.Worker).
