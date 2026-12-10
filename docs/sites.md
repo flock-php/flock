@@ -1,6 +1,6 @@
 # Linking & parking
 
-Flock serves projects in two ways: **parked** folders, where every subfolder becomes a site, and **linked** sites, which are single projects.
+Flock serves projects in two ways: **parked** folders, where every subfolder becomes a site, and **linked** sites, which are single projects. It can also [create a new app](#creating-a-new-app) and link it in one step.
 
 ## Parking a folder
 
@@ -77,6 +77,54 @@ flock link --domain filament.ui-playground
 The site's name is `filament-ui-playground`; use it in commands like `flock secure filament-ui-playground`. A domain can sit under another site's domain: `filament.ui-playground.test` still goes to this site when there's also a `ui-playground.test`. It can't be another site's domain or alias.
 
 Remove a link with `flock unlink [name]`.
+:::
+
+## Creating a new app
+
+Flock can also make the project: it creates the folder from a template and links it as `<name>.test`.
+
+| Template | What it creates |
+| --- | --- |
+| Laravel | A Laravel app |
+| Laravel for Rust | A [Laravel for Rust](rust.md) app |
+| Laravel for Go | A [Laravel for Go](go.md) app |
+| WordPress | The newest WordPress, with a database of its own and `wp-config.php` filled in |
+| Empty | An empty folder |
+
+The Laravel templates run the `laravel new` that comes with Flock, with its defaults: SQLite, and the frontend installed and built. The first Laravel for Rust or for Go app also downloads its toolchain, which takes a few minutes. WordPress needs MySQL or MariaDB running.
+
+An existing folder, site or proxy of the same name is never replaced: Flock refuses and asks for another name.
+
+:::app
+In **Settings → Sites**, click **New App…**. Type a **Name**, pick a **Template** and the **Folder** the project is created in (your first project folder by default, or your home folder when you have none), and turn on **Serve over HTTPS** if you want it. WordPress adds a **Database service** to pick between MySQL and MariaDB when both run. Then click **Create**.
+
+The dialog stays open while Flock works and names each step, such as "Installing PHP packages…", with the time it has taken. **Cancel** stops the creation and removes what it made. When it is done, the new site is selected in the list.
+:::
+
+:::cli
+Create the app in the current directory:
+
+```bash
+cd ~/Code
+flock app create acme
+# created ~/Code/acme → http://acme.test
+```
+
+Pick another template with `--template`:
+
+```bash
+flock app create api --template laravel-rust
+flock app create blog --template wordpress --secure
+```
+
+| Flag | Description |
+| --- | --- |
+| `--template <template>` | `laravel` (the default), `laravel-rust`, `laravel-go`, `wordpress` or `empty` |
+| `--php <version>` | Use this PHP version for a PHP site |
+| `--db-service <service>` | `mysql` or `mariadb` for WordPress, when both run |
+| `--secure` | Serve it over HTTPS right away |
+
+The command names each step as it starts. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to cancel: the creation stops and what it made is removed. Flock has to be running, since its background service creates the app.
 :::
 
 ## Proxying a local service
@@ -167,7 +215,7 @@ Site options such as `tls` and `handle_errors` aren't supported, and neither is 
 flock sites
 ```
 
-This lists every linked and parked site with its PHP version (its Node.js version for a Node.js app, "Rust" for a Rust app), URL and path, and every proxy with its URL and upstream.
+This lists every linked and parked site with its PHP version (its Node.js version for a Node.js app, "Rust" or "Go" for a Rust or Go app), URL and path, and every proxy with its URL and upstream.
 :::
 
 ## Document root

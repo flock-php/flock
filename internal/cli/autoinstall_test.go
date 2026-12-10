@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"flock/internal/api"
+	"flock/internal/golang"
 	"flock/internal/node"
 	"flock/internal/php"
 )
@@ -67,6 +68,50 @@ func TestWildcardNoteMentionsTheHostsFileOnlyOnWindows(t *testing.T) {
 	hosts := strings.Contains(out.String(), "hosts file")
 	if hosts != (runtime.GOOS == "windows") || !strings.Contains(out.String(), "something is off") {
 		t.Fatalf("on %s: %q", runtime.GOOS, out.String())
+	}
+}
+
+func TestTheGoShimRunsTheUsersGoOrFlocks(t *testing.T) {
+	root, own := t.TempDir(), t.TempDir()
+	s := &state{root: root, cfg: withDefaults()}
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	write := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Without the Go the tests are run with.
+	before := golang.UsualDirs
+	t.Cleanup(func() { golang.UsualDirs = before })
+	golang.UsualDirs = nil
+	t.Setenv("GOROOT", "")
+	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+own)
+
+	// Go is only installed without asking for the Laravel CLI.
+	var missing *goMissingError
+	t.Setenv(laravelCLIEnv, "")
+	if _, _, _, err := resolveTool(s, t.TempDir(), "go", []string{"version"}); !errors.As(err, &missing) {
+		t.Fatalf("go without Go: %v", err)
+	} else if installed, installErr := installMissingRust(context.Background(), s, err); installed || installErr != nil {
+		t.Fatalf("Go was installed for a plain go: %v, %v", installed, installErr)
+	}
+
+	flocks := filepath.Join(root, "go", "1.27.3", "bin", "go"+exe)
+	write(flocks)
+	if path, argv, _, err := resolveTool(s, t.TempDir(), "go", []string{"version"}); err != nil || path != flocks || len(argv) != 2 {
+		t.Fatalf("Flock's go: %q %v %v", path, argv, err)
+	}
+	// Their own comes first.
+	write(filepath.Join(own, "gofmt"+exe))
+	if path, _, _, err := resolveTool(s, t.TempDir(), "gofmt", nil); err != nil || path != filepath.Join(own, "gofmt"+exe) {
+		t.Fatalf("their gofmt: %q %v", path, err)
 	}
 }
 

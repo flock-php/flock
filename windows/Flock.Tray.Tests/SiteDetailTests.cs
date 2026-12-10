@@ -145,9 +145,9 @@ public sealed class SiteDetailTests : IDisposable
     public void ANodeAppShowsItsDevServerAndItsOutput()
     {
         var detail = new SiteDetailViewModel(host, output);
-        var site = Site(type: Status.SiteType.Node, server: new Status.SiteNodeServer
+        var site = Site(type: Status.SiteType.Node, server: new Status.SiteDevServer
         {
-            State = Status.NodeServerState.Starting, Port = 22417, Command = "npm run dev", Problem = "waiting for port 22417", Log = "node-shop",
+            State = Status.DevServerState.Starting, Port = 22417, Command = "npm run dev", Problem = "waiting for port 22417", Log = "node-shop",
         });
 
         detail.Update(site, null, null, null, false, false);
@@ -410,13 +410,13 @@ public sealed class SiteDetailTests : IDisposable
 
     private static Status.Site Site(string php = "8.4", string? node = null, string phpSource = Status.VersionSource.Default, string phpPinned = "",
         string phpFile = "", string root = ".", string rootSource = Status.VersionSource.Default, string rootPinned = "", string rootState = "",
-        List<string>? rootSuggestions = null, string type = Status.SiteType.Php, Status.SiteNodeServer? server = null, bool secured = false,
+        List<string>? rootSuggestions = null, string type = Status.SiteType.Php, Status.SiteDevServer? server = null, bool secured = false,
         bool reverbAvailable = false, Status.SiteReverb? reverb = null, string serverName = Status.SiteServer.FastCgi, Status.SiteShare? share = null,
         List<Status.SiteDomain>? domains = null) => new()
     {
         Name = "shop", Domain = "shop.test", Path = @"C:\code\shop", Php = php, PhpSource = phpSource, PhpPinned = phpPinned, PhpFile = phpFile,
         Node = node, Root = root, RootSource = rootSource, RootPinned = rootPinned, RootState = rootState, RootSuggestions = rootSuggestions ?? [],
-        Type = type, NodeServer = server, Secured = secured, ReverbAvailable = reverbAvailable, Reverb = reverb, Server = serverName, Share = share,
+        Type = type, DevServer = server, Secured = secured, ReverbAvailable = reverbAvailable, Reverb = reverb, Server = serverName, Share = share,
         Domains = domains ?? [],
     };
 

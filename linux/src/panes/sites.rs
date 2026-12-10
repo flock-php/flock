@@ -28,17 +28,17 @@ use super::versions::{MenuItem, badge, button, more_menu};
 use super::worktree_job;
 use super::{Data, Pane};
 use crate::api::{
-    Branches, Client, Config, Error, ExtensionReport, PhpExtension, ProxyChange, ProxyCommand, ProxyCommandChange, ProxyStatus,
-    ShareStatus, SiteChange, SiteNodeServer, SiteReverb, SiteStatus, Status, WorktreeStatus,
+    AppTemplate, Branches, Client, Config, CreateAppRequest, Error, ExtensionReport, PhpExtension, ProxyChange, ProxyCommand,
+    ProxyCommandChange, ProxyStatus, ShareStatus, SiteChange, SiteDevServer, SiteReverb, SiteStatus, Status, WorktreeStatus,
 };
 use crate::i18n::{self, tr, tr_noop, trn};
 use crate::links::{self, Link};
 use crate::model::AppModel;
+use crate::paths;
 use crate::prefs;
 use crate::ui;
 
 /// The site types (the API's values), in the order of the type picker's rows.
-const SITE_KINDS: [&str; 3] = ["php", "node", "rust"];
 
 #[derive(Clone)]
 pub struct SitesPane(Rc<Inner>);
@@ -64,6 +64,8 @@ struct Inner {
     /// The output of a dev server, a Reverb server or a proxy's command, moved into each detail that
     /// shows one.
     output: Rc<Output>,
+    /// Creating an application from a template.
+    creating_app: Cell<bool>,
 }
 
 /// A worktree to remove: its folder, name, what it is listed as and its site.
@@ -103,6 +105,7 @@ impl SitesPane {
             expanded: RefCell::new(prefs::load().expanded_sites),
             removing: RefCell::default(),
             output,
+            creating_app: Cell::default(),
         }))
     }
 }
@@ -146,13 +149,14 @@ impl Inner {
     fn render(self: &Rc<Self>) {
         self.ask_link();
         let key = format!(
-            "{:?}{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}{}",
             self.status.borrow(),
             self.config.borrow(),
             self.selected.borrow(),
             self.restarting.borrow(),
             self.restarting_reverb.borrow(),
-            self.removing.borrow()
+            self.removing.borrow(),
+            self.creating_app.get()
         );
         if self.shown.borrow().as_deref() == Some(key.as_str()) {
             return;
@@ -243,9 +247,15 @@ impl Inner {
             add.add_css_class("suggested-action");
             add.add_css_class("pill");
             buttons.append(&add);
+            let new_app = self.new_app_button();
+            new_app.add_css_class("pill");
+            buttons.append(&new_app);
             let add_proxy = self.add_proxy_button();
             add_proxy.add_css_class("pill");
             buttons.append(&add_proxy);
+            if self.creating_app.get() {
+                buttons.append(&gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build());
+            }
             empty.set_child(Some(&buttons));
             self.list.set_groups(&[empty.upcast()]);
             return;
@@ -270,9 +280,15 @@ impl Inner {
             }
             groups.push(group);
         }
-        // Add Proxy… and Add Site… on the first group.
+        // New App…, Add Proxy… and Add Site… on the first group.
         if let Some(first) = groups.first() {
             let buttons = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+            if self.creating_app.get() {
+                buttons.append(&gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build());
+            }
+            let new_app = self.new_app_button();
+            new_app.add_css_class("flat");
+            buttons.append(&new_app);
             let add_proxy = self.add_proxy_button();
             add_proxy.add_css_class("flat");
             buttons.append(&add_proxy);
@@ -377,6 +393,288 @@ impl Inner {
         add
     }
 
+    /// New App…: asks for a name, template, folder and database/HTTPS options, then creates the app.
+    fn new_app_button(self: &Rc<Self>) -> gtk::Button {
+        let button = gtk::Button::builder().label(tr!("sites.new_app")).tooltip_text(tr!("sites.new_app_tooltip")).build();
+        button.set_sensitive(!self.creating_app.get());
+        let this = self.clone();
+        button.connect_clicked(move |_| this.new_app());
+        button
+    }
+
+    fn new_app(self: &Rc<Self>) {
+        if self.creating_app.get() {
+            return;
+        }
+        self.creating_app.set(true);
+        self.render();
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(|| Client.app_templates()).await.expect("templates request");
+            this.creating_app.set(false);
+            this.render();
+            let templates = match result {
+                Ok(list) if !list.is_empty() => list,
+                Ok(_) => {
+                    report(&this.banner, Some(tr!("sites.new_app_load_error").to_owned()));
+                    return;
+                }
+                Err(e) => {
+                    report(&this.banner, Some(e.to_string()));
+                    return;
+                }
+            };
+            this.show_new_app_dialog(templates);
+        });
+    }
+
+    fn show_new_app_dialog(self: &Rc<Self>, templates: Vec<AppTemplate>) {
+        let status = self.status.borrow().clone();
+        let tld = status.as_ref().map(|s| s.dns.tld.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "test".into());
+        let has_running_db = status.as_ref().is_some_and(|s| s.extras.iter().any(|e| (e.id == "mysql" || e.id == "mariadb") && e.up));
+        let default_folder = self
+            .config
+            .borrow()
+            .as_ref()
+            .and_then(|c| c.parked.as_deref())
+            .and_then(|p| p.first())
+            .cloned()
+            .unwrap_or_else(|| paths::home().to_string_lossy().into_owned());
+
+        let templates = Rc::new(templates);
+        let labels: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
+
+        let name = adw::EntryRow::builder().title(tr!("sites.new_app_name")).activates_default(true).build();
+        let template_row =
+            adw::ComboRow::builder().title(tr!("sites.new_app_template")).model(&gtk::StringList::new(&labels)).selected(0).build();
+        let folder = adw::EntryRow::builder().title(tr!("sites.new_app_folder")).activates_default(true).build();
+        folder.set_text(&default_folder);
+        let browse = gtk::Button::builder()
+            .icon_name("folder-open-symbolic")
+            .tooltip_text(tr!("sites.new_app_browse"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        folder.add_suffix(&browse);
+
+        // Only a template that takes a database asks for its service.
+        let db_service_row = adw::ComboRow::builder()
+            .title(tr!("sites.new_app_db_service"))
+            .model(&gtk::StringList::new(&[tr!("sites.new_app_db_service_auto"), "MySQL", "MariaDB"]))
+            .visible(false)
+            .build();
+        let secured_row = adw::SwitchRow::builder().title(tr!("sites.new_app_https")).build();
+
+        let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
+        list.append(&name);
+        list.append(&template_row);
+        list.append(&folder);
+        list.append(&db_service_row);
+        list.append(&secured_row);
+
+        let dialog = adw::AlertDialog::new(Some(tr!("sites.new_app_title")), None);
+        dialog.set_extra_child(Some(&list));
+        dialog.add_responses(&[("cancel", tr!("common.cancel")), ("create", tr!("sites.new_app_create"))]);
+        dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("create"));
+        dialog.set_response_enabled("create", false);
+
+        let sync: Rc<dyn Fn()> = Rc::new({
+            let (weak, templates) = (dialog.downgrade(), templates.clone());
+            let (name_w, folder_w, template_w) = (name.downgrade(), folder.downgrade(), template_row.downgrade());
+            let (db_svc_w, secured_w) = (db_service_row.downgrade(), secured_row.downgrade());
+            let tld = tld.clone();
+            move || {
+                let Some(dialog) = weak.upgrade() else { return };
+                let Some(name) = name_w.upgrade() else { return };
+                let Some(folder) = folder_w.upgrade() else { return };
+                let Some(template_row) = template_w.upgrade() else { return };
+                let Some(db_service_row) = db_svc_w.upgrade() else { return };
+                let Some(secured_row) = secured_w.upgrade() else { return };
+                let tmpl = selected_app_template(&templates, template_row.selected());
+                // A toolchain that isn't installed yet is downloaded first, which takes minutes.
+                let downloads =
+                    if tmpl.downloads.is_empty() { String::new() } else { tr!("sites.new_app_downloads", name = tmpl.downloads) };
+                template_row.set_subtitle(&downloads);
+                db_service_row.set_visible(tmpl.requires_db);
+                db_service_row.set_subtitle(if tmpl.requires_db && !has_running_db { tr!("sites.new_app_hint_requires_db") } else { "" });
+
+                let raw_name = name.text();
+                let raw_name = raw_name.trim();
+                let raw_folder = folder.text();
+                let raw_folder = raw_folder.trim();
+                let slug = validate_app_name(raw_name);
+                let valid = slug.is_some() && !raw_folder.is_empty();
+                dialog.set_response_enabled("create", valid);
+
+                let scheme = if secured_row.is_active() { "https" } else { "http" };
+                let preview = match slug {
+                    Some(slug) if !raw_folder.is_empty() => {
+                        format!("{} → {scheme}://{slug}.{tld}", std::path::Path::new(raw_folder).join(raw_name).display())
+                    }
+                    _ => tr!("sites.new_app_preview_hint", scheme = scheme, tld = tld),
+                };
+                dialog.set_body(&preview);
+            }
+        });
+
+        for entry in [&name, &folder] {
+            let s = sync.clone();
+            entry.connect_changed(move |_| s());
+        }
+        {
+            let s = sync.clone();
+            template_row.connect_selected_notify(move |_| s());
+        }
+        {
+            let s = sync.clone();
+            secured_row.connect_active_notify(move |_| s());
+        }
+        {
+            let (stack, folder_weak) = (self.stack.clone(), folder.downgrade());
+            browse.connect_clicked(move |_| {
+                let window = stack.root().and_downcast::<gtk::Window>();
+                let mut builder =
+                    gtk::FileDialog::builder().title(tr!("sites.new_app_parent_folder")).accept_label(tr!("sites.server.choose"));
+                if let Some(current) = folder_weak.upgrade() {
+                    let current = current.text();
+                    let current = current.trim();
+                    if !current.is_empty() && std::path::Path::new(current).is_dir() {
+                        builder = builder.initial_folder(&gio::File::for_path(current));
+                    }
+                }
+                let folder_weak = folder_weak.clone();
+                builder.build().select_folder(window.as_ref(), gio::Cancellable::NONE, move |result| {
+                    if let (Some(folder_entry), Some(path)) = (folder_weak.upgrade(), result.ok().and_then(|f| f.path())) {
+                        folder_entry.set_text(&path.to_string_lossy());
+                    }
+                });
+            });
+        }
+
+        sync();
+
+        let this = self.clone();
+        dialog.choose(Some(&self.stack), gio::Cancellable::NONE, move |response| {
+            let app_name = name.text().trim().to_owned();
+            let parent_dir = folder.text().trim().to_owned();
+            if response != "create" || validate_app_name(&app_name).is_none() || parent_dir.is_empty() {
+                return;
+            }
+            let tmpl = selected_app_template(&templates, template_row.selected());
+            let db_service = if tmpl.requires_db {
+                match db_service_row.selected() {
+                    1 => Some("mysql".to_owned()),
+                    2 => Some("mariadb".to_owned()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            this.create_app(CreateAppRequest {
+                name: app_name,
+                parent_dir,
+                template: tmpl.key,
+                db_service,
+                secured: secured_row.is_active(),
+            });
+        });
+    }
+
+    /// Has the daemon create the app and follows the creation in a dialog that says which step it
+    /// is at. Cancel cancels the creation in the daemon, which removes what it made; a creation
+    /// that fails says why in the dialog.
+    fn create_app(self: &Rc<Self>, req: CreateAppRequest) {
+        self.creating_app.set(true);
+        self.render();
+
+        let spinner = gtk::Spinner::builder().spinning(true).halign(gtk::Align::Center).build();
+        let dialog = adw::AlertDialog::new(Some(tr!("sites.new_app_title")), Some(tr!("sites.new_app_creating")));
+        dialog.set_extra_child(Some(&spinner));
+        dialog.add_responses(&[("cancel", tr!("common.cancel"))]);
+        dialog.set_close_response("cancel");
+
+        // The site's name once the daemon answered, which the creation is cancelled by; and whether
+        // the creation ended, after which closing the dialog cancels nothing.
+        let name: Rc<RefCell<Option<String>>> = Rc::default();
+        let ended = Rc::new(Cell::new(false));
+        {
+            let (name, ended) = (name.clone(), ended.clone());
+            dialog.clone().choose(Some(&self.stack), gio::Cancellable::NONE, move |_| {
+                if ended.replace(true) {
+                    return;
+                }
+                if let Some(name) = name.borrow().clone() {
+                    glib::spawn_future_local(async move {
+                        // The creation may have ended meanwhile: nothing is left to cancel then.
+                        let _ = gio::spawn_blocking(move || Client.cancel_app(&name)).await;
+                    });
+                }
+            });
+        }
+
+        let this = self.clone();
+        // How long the creation has run is shown with its step, so that a long step is seen to go on.
+        let began = std::time::Instant::now();
+        glib::spawn_future_local(async move {
+            let mut result =
+                gio::spawn_blocking(move || Client.create_app(&req)).await.expect("create app request").map_err(|e| e.to_string());
+            if let Ok(job) = &result {
+                name.replace(Some(job.name.clone()));
+            }
+            // The daemon runs the creation, so a request to follow it that fails (the daemon is
+            // busy, or restarts) is only tried again, for a while.
+            let mut unanswered = 0;
+            loop {
+                let job = match &result {
+                    Ok(job) if job.is_running() && !ended.get() => job.clone(),
+                    _ => break,
+                };
+                dialog.set_body(&format!("{} {}", job.step_text(), elapsed_text(began.elapsed())));
+                glib::timeout_future(APP_JOB_POLL).await;
+                let site = job.name.clone();
+                match gio::spawn_blocking(move || Client.app_job(&site)).await.expect("app job request") {
+                    Ok(next) => {
+                        unanswered = 0;
+                        result = Ok(next);
+                    }
+                    // The daemon no longer knows the creation: it was restarted.
+                    Err(e @ Error::Server { status: 404, .. }) => result = Err(e.to_string()),
+                    Err(e) => {
+                        unanswered += 1;
+                        if unanswered >= APP_JOB_UNANSWERED {
+                            result = Err(e.to_string());
+                        }
+                    }
+                }
+            }
+            this.creating_app.set(false);
+            // Cancelled with the dialog.
+            if ended.replace(true) {
+                this.render();
+                this.model.refresh();
+                return;
+            }
+            let error = match result {
+                Ok(job) if job.is_done() => {
+                    dialog.close();
+                    match gio::spawn_blocking(|| Client.status()).await.expect("status request") {
+                        Ok(status) => this.model.apply_status(status),
+                        Err(_) => this.render(),
+                    }
+                    this.open(&job.name);
+                    return;
+                }
+                Ok(job) => job.error,
+                Err(error) => error,
+            };
+            spinner.set_visible(false);
+            dialog.set_body(&error);
+            dialog.set_response_label("cancel", tr!("common.close"));
+            this.render();
+        });
+    }
+
     /// A site's row, or a worktree's (by its branch), which opens its detail.
     fn site_row(self: &Rc<Self>, site: &SiteStatus) -> adw::ActionRow {
         let title = if site.is_worktree() { site.worktree_label() } else { site.name.clone() };
@@ -451,7 +749,7 @@ impl Inner {
         groups.push(self.site_group(site, &status).upcast());
         groups.push(self.share_group(site).upcast());
         groups.push(self.versions_group(site, &config).upcast());
-        if let Some(server) = site.node_server.as_ref().filter(|_| site.has_dev_server()) {
+        if let Some(server) = site.dev_server.as_ref().filter(|_| site.has_dev_server()) {
             groups.push(self.dev_server_group(site, server).upcast());
             groups.push(self.output.show(&server.log, server.live()));
         } else {
@@ -528,15 +826,19 @@ impl Inner {
 
     fn site_group(self: &Rc<Self>, site: &SiteStatus, status: &Status) -> adw::PreferencesGroup {
         let group = group(tr!("sites.site"), if site.has_dev_server() { "" } else { tr!("sites.document_root_is_the_folder") });
+        // The types the daemon lists, in its order.
+        let types = &status.site_types;
+        let names: Vec<&str> = types.iter().map(|t| t.name.as_str()).collect();
         let kind = adw::ComboRow::builder()
             .title(tr!("sites.type"))
-            .model(&gtk::StringList::new(&["PHP", "Node.js", "Rust"]))
-            .selected(SITE_KINDS.iter().position(|kind| *kind == site.kind).unwrap_or(0) as u32)
+            .model(&gtk::StringList::new(&names))
+            .selected(types.iter().position(|t| t.key == site.kind).unwrap_or(0) as u32)
             .build();
         let (this, name) = (self.clone(), site.name.clone());
+        let keys: Vec<String> = types.iter().map(|t| t.key.clone()).collect();
         kind.connect_selected_notify(move |row| {
-            let kind = SITE_KINDS.get(row.selected() as usize).copied().unwrap_or("php");
-            this.change(&name, SiteChange { kind: Some(kind.to_owned()), ..Default::default() });
+            let kind = keys.get(row.selected() as usize).cloned().unwrap_or_else(|| "php".to_owned());
+            this.change(&name, SiteChange { kind: Some(kind), ..Default::default() });
         });
         group.add(&kind);
 
@@ -1122,8 +1424,8 @@ impl Inner {
     }
 
     /// A Node.js site's dev server: its state with Start, Stop and Restart, and the command it runs.
-    fn dev_server_group(self: &Rc<Self>, site: &SiteStatus, server: &SiteNodeServer) -> adw::PreferencesGroup {
-        let footnote = if site.kind == "rust" { tr!("sites.dev_server_footnote_rust") } else { tr!("sites.flock_runs_the_projects_dev") };
+    fn dev_server_group(self: &Rc<Self>, site: &SiteStatus, server: &SiteDevServer) -> adw::PreferencesGroup {
+        let footnote = if server.builds { tr!("sites.dev_server_footnote_rust") } else { tr!("sites.flock_runs_the_projects_dev") };
         let group = group(tr!("sites.server"), footnote);
         let mut subtitle = server.text();
         if let Some(note) = server.note() {
@@ -1447,7 +1749,7 @@ impl Inner {
     fn render_worktree(self: &Rc<Self>, site: &SiteStatus) {
         let mut groups: Vec<gtk::Widget> = vec![self.worktree_header(site).upcast(), self.worktree_info(site).upcast()];
         // A Node.js site's worktree runs a dev server of its own.
-        if let Some(server) = site.node_server.as_ref().filter(|_| site.has_dev_server()) {
+        if let Some(server) = site.dev_server.as_ref().filter(|_| site.has_dev_server()) {
             groups.push(self.dev_server_group(site, server).upcast());
             groups.push(self.output.show(&server.log, server.live()));
         }
@@ -2245,7 +2547,7 @@ fn site_suffixes(site: &SiteStatus) -> Vec<gtk::Widget> {
         warning.set_tooltip_text(Some(&problem));
         widgets.push(warning.upcast());
     }
-    if let Some(server) = site.node_server.as_ref().filter(|_| site.has_dev_server()) {
+    if let Some(server) = site.dev_server.as_ref().filter(|_| site.has_dev_server()) {
         let dot = state_dot(&server.state);
         dot.set_tooltip_text(Some(&server.text()));
         widgets.push(dot.upcast());
@@ -2315,6 +2617,83 @@ fn slug(branch: &str) -> String {
         out = out.replace("--", "-");
     }
     out.trim_matches('-').to_owned()
+}
+
+/// How often a running creation is asked how far it is.
+const APP_JOB_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How many times in a row a running creation may not answer before it is given up on.
+const APP_JOB_UNANSWERED: u32 = 60;
+
+/// How long a creation has run, as minutes and seconds: "1:05".
+fn elapsed_text(elapsed: std::time::Duration) -> String {
+    let seconds = elapsed.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The template a row of the dialog's list stands for.
+fn selected_app_template(templates: &[AppTemplate], selected: u32) -> AppTemplate {
+    templates.get(selected as usize).cloned().unwrap_or_default()
+}
+
+/// Hostname label matching config.SiteName on the daemon (Go's 1-to-1 unicode.ToLower).
+fn app_slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | '0'..='9' | '-' => c,
+            'A'..='Z' => c.to_ascii_lowercase(),
+            '\u{0130}' => 'i',
+            '\u{212A}' => 'k',
+            _ => '-',
+        })
+        .collect();
+    slug.trim_matches('-').to_owned()
+}
+
+/// Checks a project folder name against apps.ValidateName on the daemon and returns its hostname label.
+fn validate_app_name(folder: &str) -> Option<String> {
+    if folder.is_empty()
+        || folder == "."
+        || folder == ".."
+        || folder.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || folder.trim() != folder
+        || folder.ends_with('.')
+        || is_reserved_app_name(folder)
+    {
+        return None;
+    }
+    let slug = app_slug(folder);
+    (!slug.is_empty() && slug.len() <= 63).then_some(slug)
+}
+
+fn is_reserved_app_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    matches!(
+        stem.to_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// What a site's list row warns about: the site, its document root, a domain, its FrankenPHP or its
@@ -2467,5 +2846,79 @@ mod tests {
         assert_eq!(slug("Feature/Auth_2.x"), "feature-auth-2-x");
         assert_eq!(slug("fix//ümlaut-"), "fix-mlaut");
         assert_eq!(slug("brave-otter"), "brave-otter");
+    }
+
+    #[test]
+    fn makes_the_app_slug_like_flock() {
+        assert_eq!(app_slug("My Blog"), "my-blog");
+        assert_eq!(app_slug("my-app_2"), "my-app-2");
+        assert_eq!(app_slug("--acme--"), "acme");
+        assert_eq!(app_slug("İstanbul"), "istanbul");
+        assert_eq!(app_slug("\u{212A}elvin"), "kelvin");
+        assert_eq!(app_slug("Café App"), "caf--app");
+    }
+
+    #[test]
+    fn validates_app_names_like_daemon() {
+        assert_eq!(validate_app_name("My Blog").as_deref(), Some("my-blog"));
+        assert_eq!(validate_app_name("my_app_2").as_deref(), Some("my-app-2"));
+        assert_eq!(validate_app_name("a..b").as_deref(), Some("a--b"));
+        assert_eq!(validate_app_name(".con").as_deref(), Some("con"));
+        assert_eq!(validate_app_name("İstanbul").as_deref(), Some("istanbul"));
+        let max_label = "a".repeat(63);
+        assert_eq!(validate_app_name(&max_label).as_deref(), Some(max_label.as_str()));
+        assert_eq!(validate_app_name(&format!("--{max_label}--")).as_deref(), Some(max_label.as_str()));
+        let dotted_i_max = format!("İ{}", "a".repeat(62));
+        let expected_i_max = format!("i{}", "a".repeat(62));
+        assert_eq!(validate_app_name(&dotted_i_max).as_deref(), Some(expected_i_max.as_str()));
+
+        let too_long = "a".repeat(64);
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "a.",
+            "CON",
+            "con.txt",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "lpt9",
+            "foo:bar",
+            "foo*bar",
+            "foo?bar",
+            "foo\"bar",
+            "foo<bar",
+            "foo>bar",
+            "foo|bar",
+            " lead",
+            "trail ",
+            "---",
+            too_long.as_str(),
+        ] {
+            assert_eq!(validate_app_name(bad), None, "expected {bad:?} to be rejected");
+        }
+    }
+
+    #[test]
+    fn picks_the_template_of_the_selected_row() {
+        let templates = vec![
+            AppTemplate { key: "laravel".into(), name: "Laravel".into(), ..Default::default() },
+            AppTemplate { key: "wordpress".into(), name: "WordPress".into(), requires_db: true, ..Default::default() },
+        ];
+        assert_eq!(selected_app_template(&templates, 1).key, "wordpress");
+        assert!(selected_app_template(&templates, 1).requires_db);
+        assert_eq!(selected_app_template(&templates, 0).key, "laravel");
+        assert_eq!(selected_app_template(&templates, 9), AppTemplate::default());
+    }
+
+    #[test]
+    fn shows_how_long_a_creation_has_run() {
+        assert_eq!(elapsed_text(std::time::Duration::from_secs(7)), "0:07");
+        assert_eq!(elapsed_text(std::time::Duration::from_secs(725)), "12:05");
     }
 }

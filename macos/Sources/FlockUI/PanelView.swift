@@ -601,12 +601,12 @@ private struct ShortcutButton: View {
 }
 
 extension Status.Site {
-    /// What runs the site, with its version: "PHP 8.5", "Node.js 24", "Rust".
+    /// What runs the site, with its version: "PHP 8.5", "Node.js 24", "Rust", "Go".
     var runtimeLabel: String {
         switch type {
         case .php: String(localized: "common.php_version \(php)")
         case .node: String(localized: "common.nodejs_version \(node ?? "")")
-        case .rust: String(localized: "common.rust")
+        default: typeName
         }
     }
 }

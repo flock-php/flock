@@ -348,9 +348,6 @@ Quit the app anyway? Flock keeps running.</value>
     <data name="Common_Retry" xml:space="preserve">
         <value>Retry</value>
     </data>
-    <data name="Common_Rust" xml:space="preserve">
-        <value>Rust</value>
-    </data>
     <data name="Common_Save" xml:space="preserve">
         <value>Save</value>
     </data>
@@ -1863,7 +1860,7 @@ Quit the app anyway? Flock keeps running.</value>
     </data>
     <data name="Sites_DevServerFootnoteRust" xml:space="preserve">
         <value>Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits.</value>
-        <comment>A Rust site's dev server; laravel dev is a command</comment>
+        <comment>A Rust or Go site's dev server; laravel dev is a command</comment>
     </data>
     <data name="Sites_DocumentRoot" xml:space="preserve">
         <value>Document root</value>
@@ -1920,6 +1917,56 @@ Quit the app anyway? Flock keeps running.</value>
     <data name="Sites_FrankenphpRunningWorker" xml:space="preserve">
         <value>Running FrankenPHP {0} with PHP {1} · worker mode</value>
         <comment>{0}: FrankenPHP version, {1}: PHP version</comment>
+    </data>
+    <data name="Sites_NewApp" xml:space="preserve">
+        <value>New App…</value>
+    </data>
+    <data name="Sites_NewAppBrowse" xml:space="preserve">
+        <value>Browse…</value>
+    </data>
+    <data name="Sites_NewAppCreate" xml:space="preserve">
+        <value>Create</value>
+    </data>
+    <data name="Sites_NewAppCreating" xml:space="preserve">
+        <value>Creating the app…</value>
+    </data>
+    <data name="Sites_NewAppDbService" xml:space="preserve">
+        <value>Database service</value>
+    </data>
+    <data name="Sites_NewAppDbServiceAuto" xml:space="preserve">
+        <value>Auto (MySQL or MariaDB)</value>
+    </data>
+    <data name="Sites_NewAppDownloads" xml:space="preserve">
+        <value>The first app of this kind also downloads {0}, which takes a few minutes.</value>
+        <comment>{0}: a toolchain, such as Rust or Go</comment>
+    </data>
+    <data name="Sites_NewAppFolder" xml:space="preserve">
+        <value>Folder</value>
+    </data>
+    <data name="Sites_NewAppHintRequiresDb" xml:space="preserve">
+        <value>This template requires MySQL or MariaDB to be running (start one in Services).</value>
+    </data>
+    <data name="Sites_NewAppHttps" xml:space="preserve">
+        <value>Serve over HTTPS</value>
+    </data>
+    <data name="Sites_NewAppLoadError" xml:space="preserve">
+        <value>Couldn't load app templates</value>
+    </data>
+    <data name="Sites_NewAppName" xml:space="preserve">
+        <value>Name</value>
+    </data>
+    <data name="Sites_NewAppPreviewHint" xml:space="preserve">
+        <value>Choose a name and folder to serve at {0}://&lt;name&gt;.{1}.</value>
+        <comment>{0}: http or https, {1}: the local TLD</comment>
+    </data>
+    <data name="Sites_NewAppTemplate" xml:space="preserve">
+        <value>Template</value>
+    </data>
+    <data name="Sites_NewAppTitle" xml:space="preserve">
+        <value>New application</value>
+    </data>
+    <data name="Sites_NewAppTooltip" xml:space="preserve">
+        <value>Create a new project from a template and link it as a site</value>
     </data>
     <data name="Sites_NoOutputYet" xml:space="preserve">
         <value>No output yet.</value>
@@ -2317,7 +2364,7 @@ Quit the app anyway? Flock keeps running.</value>
     </data>
     <data name="Sites_Type" xml:space="preserve">
         <value>Type</value>
-        <comment>A site's type: PHP, Node.js or Rust</comment>
+        <comment>A site's type: PHP, Node.js, Rust or Go</comment>
     </data>
     <data name="Sites_Unpin" xml:space="preserve">
         <value>Unpin</value>

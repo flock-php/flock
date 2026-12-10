@@ -369,12 +369,12 @@ public sealed class PanelSiteRow(PanelSiteValue value) : ObservableObject
     public bool HasUrl => Url is not null;
     public string SiteTooltip => Url ?? Problem ?? Path;
     public string SecurityGlyph => Secured ? "\uE72E" : "\uE774";
-    /// <summary>What runs the site: "PHP 8.4", "Node.js 22" for a Node.js app, or "Rust".</summary>
+    /// <summary>What runs the site: "PHP 8.4", "Node.js 22" for a Node.js app, "Rust" or "Go".</summary>
     public string PhpLabel => current.Type switch
     {
+        Status.SiteType.Php => $"PHP {Php}",
         Status.SiteType.Node => $"Node.js {current.Node}",
-        Status.SiteType.Rust => "Rust",
-        _ => $"PHP {Php}",
+        _ => current.TypeName,
     };
     public string WorkerLabel => Worker == Status.SiteServer.Octane ? "Octane" : "FrankenPHP";
     public string ShareTooltip => Localization.Format(Strings.Menu_SharedAt, ShareUrl);
@@ -384,13 +384,13 @@ public sealed class PanelSiteRow(PanelSiteValue value) : ObservableObject
     public Visibility SharedVisibility => IsShared ? Visibility.Visible : Visibility.Collapsed;
     public Brush SecurityBrush => (Brush)Application.Current.Resources[Secured ? "SystemFillColorSuccessBrush" : "TextFillColorSecondaryBrush"];
     /// <summary>A Node.js site's dev server as a dot: sleeping, starting, running or failed.</summary>
-    public Visibility DotVisibility => current.NodeServer is not null ? Visibility.Visible : Visibility.Collapsed;
-    public string DotTooltip => current.NodeServer?.StateLabel ?? "";
-    public Brush DotBrush => (Brush)Application.Current.Resources[current.NodeServer?.State switch
+    public Visibility DotVisibility => current.DevServer is not null ? Visibility.Visible : Visibility.Collapsed;
+    public string DotTooltip => current.DevServer?.StateLabel ?? "";
+    public Brush DotBrush => (Brush)Application.Current.Resources[current.DevServer?.State switch
     {
-        Status.NodeServerState.Running => "SystemFillColorSuccessBrush",
-        Status.NodeServerState.Starting => "SystemFillColorCautionBrush",
-        Status.NodeServerState.Failed => "SystemFillColorCriticalBrush",
+        Status.DevServerState.Running => "SystemFillColorSuccessBrush",
+        Status.DevServerState.Starting => "SystemFillColorCautionBrush",
+        Status.DevServerState.Failed => "SystemFillColorCriticalBrush",
         _ => "ControlStrongFillColorDisabledBrush",
     }];
 

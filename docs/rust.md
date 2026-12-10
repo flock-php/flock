@@ -42,7 +42,7 @@ flock logs my-app        # the output of laravel dev
 
 If Rust is missing when a Rust app is first served, Flock installs it in the background, and the site says so until it is there.
 
-A Rust app can be [shared](sharing.md#rust-apps) at a public address like any other site.
+A Rust app can be [shared](sharing.md#rust-and-go-apps) at a public address like any other site.
 
 ## The database
 
@@ -75,6 +75,8 @@ flock rust list          # what the commands run
 ```
 
 Flock updates the Laravel CLI by itself when a new release is out. Rust stays at the version it was installed with until you run `flock rust install`.
+
+An editor that asks where Rust is (the toolchain) can be given the `rust/current` folder in [Flock's data folder](configuration.md): it is always the Rust Flock installed, whatever its version.
 
 If you have Rust already, installed with rustup, Flock uses yours and installs only the Laravel CLI.
 

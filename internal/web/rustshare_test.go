@@ -83,7 +83,7 @@ RefreshRuntime.injectIntoGlobalHook(window)
 		}))
 	}()
 
-	share := Share{Port: freePort(t), Proxy: ln.Addr().String(), Domain: "app.test", Origin: "https://app.test", Node: "app", Public: public, Debug: debug}
+	share := Share{Port: freePort(t), Proxy: ln.Addr().String(), Domain: "app.test", Origin: "https://app.test", Dev: "app", Public: public, Debug: debug}
 	cfg := Config{
 		StorageDir: filepath.Join(dir, "caddy"), LogFile: filepath.Join(dir, "web.log"),
 		HTTPPort: freePort(t), HTTPSPort: freePort(t), Bind: "127.0.0.1", TLD: "test", Shares: []Share{share},

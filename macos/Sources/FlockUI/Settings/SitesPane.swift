@@ -72,6 +72,9 @@ struct SitesPane: View {
         get { proxyBusyState.wrappedValue }
         nonmutating set { proxyBusyState.wrappedValue = newValue }
     }
+    /// Templates loaded for the New App sheet (non-nil while the sheet is open).
+    private let newAppTemplatesState = State<[AppTemplate]?>(initialValue: nil)
+    private let creatingAppState = State<Bool>(initialValue: false)
 
     var body: some View {
         let store = model.settings
@@ -83,6 +86,13 @@ struct SitesPane: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom) {
                 PaneHeader(title: "settings.pane.sites", subtitle: "sites.subtitle")
+                if creatingAppState.wrappedValue {
+                    ProgressView().controlSize(.small).padding(.bottom, 8)
+                }
+                Button("sites.new_app") { openNewAppSheet() }
+                    .disabled(creatingAppState.wrappedValue)
+                    .help("sites.new_app_tooltip")
+                    .padding(.bottom, 6)
                 Button("sites.add_proxy") { addingProxyState.wrappedValue = true }
                     .help("sites.serve_a_server_of_its \(model.status?.dns.tld ?? "test")")
                     .padding(.bottom, 6)
@@ -179,6 +189,24 @@ struct SitesPane: View {
                 startShare(name, allow: allow, debug: debug)
             } cancel: {
                 sharing = nil
+            }
+        }
+        .sheet(isPresented: Binding(get: { newAppTemplatesState.wrappedValue != nil },
+                                    set: { if !$0 { newAppTemplatesState.wrappedValue = nil } })) {
+            let defaultFolder = store.config?.parked.first ?? FileManager.default.homeDirectoryForCurrentUser.path
+            let tld = model.status?.dns.tld.isEmpty == false ? (model.status?.dns.tld ?? "test") : "test"
+            let hasRunningDb = model.status?.extras.contains { ($0.id == "mysql" || $0.id == "mariadb") && $0.up } ?? false
+            NewAppSheet(
+                client: model.client,
+                templates: newAppTemplatesState.wrappedValue ?? [],
+                defaultFolder: defaultFolder,
+                tld: tld,
+                hasRunningDb: hasRunningDb
+            ) { job in
+                newAppTemplatesState.wrappedValue = nil
+                appCreated(job)
+            } cancel: {
+                newAppTemplatesState.wrappedValue = nil
             }
         }
         .confirmationDialog(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { action in
@@ -609,9 +637,9 @@ struct SitesPane: View {
                         get: { site.type },
                         set: { type in Task { await store.perform { _ = try await $0.updateSite(site.name, SiteChange(type: type.rawValue)) } } }
                     )) {
-                        Text("common.php").tag(Status.SiteType.php)
-                        Text("common.nodejs").tag(Status.SiteType.node)
-                        Text("common.rust").tag(Status.SiteType.rust)
+                        ForEach(model.status?.siteTypes ?? []) { type in
+                            Text(verbatim: type.name).tag(type.key)
+                        }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -696,7 +724,7 @@ struct SitesPane: View {
             }
 
             if site.hasDevServer {
-                NodeDevServerSection(site: site)
+                DevServerSection(site: site)
             } else {
                 section("sites.server") {
                     serverFields(site)
@@ -1424,5 +1452,268 @@ private struct ShareSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+private extension SitesPane {
+    /// Asks the daemon for its templates and opens the sheet with them.
+    func openNewAppSheet() {
+        guard !creatingAppState.wrappedValue else { return }
+        creatingAppState.wrappedValue = true
+        Task {
+            defer { creatingAppState.wrappedValue = false }
+            do {
+                let list = try await model.client.appTemplates()
+                if list.isEmpty {
+                    model.settings.error = String(localized: "sites.new_app_load_error")
+                } else {
+                    newAppTemplatesState.wrappedValue = list
+                }
+            } catch {
+                model.settings.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Shows the site of an app the daemon finished creating.
+    func appCreated(_ job: AppJob) {
+        Task {
+            await model.settings.perform { _ in }
+            selectionState.wrappedValue = job.name
+        }
+    }
+}
+
+/// The New App sheet. It stays open while the daemon creates the app and says which step the
+/// creation is at; Cancel then cancels the creation. A creation that fails says why and leaves
+/// the form as it was, to try again.
+private struct NewAppSheet: View {
+    let client: FlockClient
+    let templates: [AppTemplate]
+    let tld: String
+    let hasRunningDb: Bool
+    let created: (AppJob) -> Void
+    let cancel: () -> Void
+
+    private enum Phase: Equatable {
+        case form
+        /// name is the site's once the daemon answered, which the creation is cancelled by.
+        /// seconds is how long the creation has run, shown so that a long step is seen to go on.
+        case running(name: String?, step: String, seconds: Int)
+        case failed(String)
+    }
+
+    private let nameState = State<String>(initialValue: "")
+    private let templateState: State<String>
+    private let folderState: State<String>
+    private let dbServiceState = State<String>(initialValue: "")
+    private let securedState = State<Bool>(initialValue: false)
+    private let phaseState = State<Phase>(initialValue: .form)
+    private let taskState = State<Task<Void, Never>?>(initialValue: nil)
+
+    init(
+        client: FlockClient,
+        templates: [AppTemplate],
+        defaultFolder: String,
+        tld: String,
+        hasRunningDb: Bool,
+        created: @escaping (AppJob) -> Void,
+        cancel: @escaping () -> Void
+    ) {
+        self.client = client
+        self.templates = templates
+        self.tld = tld
+        self.hasRunningDb = hasRunningDb
+        self.created = created
+        self.cancel = cancel
+        // The daemon lists its default first.
+        self.templateState = State(initialValue: templates.first?.key ?? "")
+        self.folderState = State(initialValue: defaultFolder)
+    }
+
+    private var selectedTemplate: AppTemplate? {
+        templates.first { $0.key == templateState.wrappedValue } ?? templates.first
+    }
+
+    private var isRunning: Bool {
+        if case .running = phaseState.wrappedValue { return true }
+        return false
+    }
+
+    var body: some View {
+        let tmpl = selectedTemplate
+        let requiresDb = tmpl?.requiresDb ?? false
+        let rawName = nameState.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFolder = folderState.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validatedSlug = CreateAppRequest.validateName(rawName)
+        let valid = validatedSlug != nil && !rawFolder.isEmpty && tmpl != nil
+        let slug = validatedSlug ?? ""
+        let scheme = securedState.wrappedValue ? "https" : "http"
+
+        VStack(alignment: .leading, spacing: 12) {
+            Text("sites.new_app_title").font(.headline)
+
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("sites.new_app_name")
+                    TextField("sites.new_app_name", text: nameState.projectedValue, prompt: Text(verbatim: "my-app"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("sites.new_app_template")
+                    Picker("sites.new_app_template", selection: templateState.projectedValue) {
+                        ForEach(templates) { item in
+                            Text(verbatim: item.name).tag(item.key)
+                        }
+                    }
+                    .labelsHidden()
+
+                    // A toolchain that isn't installed yet is downloaded first, which takes minutes.
+                    if let downloads = tmpl?.downloads, !downloads.isEmpty {
+                        Text("sites.new_app_downloads \(downloads)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("sites.new_app_folder")
+                    HStack(spacing: 8) {
+                        TextField("sites.new_app_parent_folder", text: folderState.projectedValue)
+                            .textFieldStyle(.roundedBorder)
+                        Button("sites.new_app_browse") {
+                            let initial = rawFolder.isEmpty ? nil : URL(fileURLWithPath: rawFolder)
+                            if let chosen = SettingsStore.chooseDirectories(prompt: String(localized: "sites.server.choose"), multiple: false, in: initial).first {
+                                folderState.wrappedValue = chosen.path
+                            }
+                        }
+                    }
+                }
+
+                // Only a template that takes a database asks for its service.
+                if requiresDb {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("sites.new_app_db_service")
+                        Picker("sites.new_app_db_service", selection: dbServiceState.projectedValue) {
+                            Text("sites.new_app_db_service_auto").tag("")
+                            Text(verbatim: "MySQL").tag("mysql")
+                            Text(verbatim: "MariaDB").tag("mariadb")
+                        }
+                        .labelsHidden()
+
+                        if !hasRunningDb {
+                            Text("sites.new_app_hint_requires_db")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                Toggle("sites.new_app_https", isOn: securedState.projectedValue)
+            }
+            .disabled(isRunning)
+
+            (valid
+             ? Text(verbatim: "\(URL(fileURLWithPath: rawFolder).appendingPathComponent(rawName).path) → \(scheme)://\(slug).\(tld)")
+             : Text("sites.new_app_preview_hint \(scheme) \(tld)"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            switch phaseState.wrappedValue {
+            case .form:
+                EmptyView()
+            case .running(_, let step, let seconds):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: step.isEmpty ? String(localized: "sites.new_app_creating") : "\(step.prefix(1).uppercased())\(step.dropFirst())…")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Text(verbatim: String(format: "%d:%02d", seconds / 60, seconds % 60))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            case .failed(let message):
+                Text(verbatim: message)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Spacer()
+                Button("common.cancel", role: .cancel) { cancelPressed() }
+                    .keyboardShortcut(.cancelAction)
+                Button("sites.new_app_create") {
+                    guard valid, let tmpl else { return }
+                    start(CreateAppRequest(
+                        name: rawName,
+                        parentDir: rawFolder,
+                        template: tmpl.key,
+                        dbService: requiresDb && !dbServiceState.wrappedValue.isEmpty ? dbServiceState.wrappedValue : nil,
+                        secured: securedState.wrappedValue
+                    ))
+                }
+                .disabled(!valid || isRunning)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .interactiveDismissDisabled(isRunning)
+    }
+
+    /// Starts the creation and follows it until it ends. The daemon runs it, so a request to follow
+    /// it that fails (the daemon is busy, or restarts) is only tried again; the creation is said to
+    /// have failed when the daemon says so, or can't be asked for a while.
+    private func start(_ req: CreateAppRequest) {
+        phaseState.wrappedValue = .running(name: nil, step: "", seconds: 0)
+        let began = Date()
+        taskState.wrappedValue = Task { @MainActor in
+            do {
+                var job = try await client.createApp(req)
+                var unanswered = 0
+                while job.isRunning {
+                    phaseState.wrappedValue = .running(name: job.name, step: job.step, seconds: Int(Date().timeIntervalSince(began)))
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    do {
+                        job = try await client.appJob(job.name)
+                        unanswered = 0
+                    } catch FlockError.server(status: 404, message: let message) {
+                        // The daemon no longer knows the creation: it was restarted.
+                        throw FlockError.server(status: 404, message: message)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        unanswered += 1
+                        if unanswered >= 60 { throw error }
+                    }
+                }
+                if job.isDone {
+                    created(job)
+                } else {
+                    phaseState.wrappedValue = .failed(job.error)
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled {
+                    phaseState.wrappedValue = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Closes the sheet. A creation that runs is cancelled in the daemon, which removes what it made.
+    private func cancelPressed() {
+        taskState.wrappedValue?.cancel()
+        if case .running(let name?, _, _) = phaseState.wrappedValue {
+            Task { try? await client.cancelApp(name) }
+        }
+        cancel()
     }
 }

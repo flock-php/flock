@@ -10,8 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +19,7 @@ import (
 
 	"flock/internal/api"
 	"flock/internal/config"
+	"flock/internal/sitetype"
 )
 
 // fakeNpm puts an npm into Flock's bin folder (first on the dev server's PATH) that logs its
@@ -85,6 +86,39 @@ func rustApp(t *testing.T, c *config.Config) {
 	c.Parked = []string{parked}
 }
 
+// fakeGo installs a Go toolchain as Flock does, and puts a go into Flock's bin folder that lists
+// three packages and compiles one, for the build Flock runs before laravel dev.
+func fakeGo(t *testing.T, root string) {
+	t.Helper()
+	exe, name, script := "", "go", "#!/bin/sh\nif [ \"$1\" = list ]; then echo fmt; echo go.laravel.com; fi\necho app\n"
+	if runtime.GOOS == "windows" {
+		exe, name, script = ".exe", "go.cmd", "@if \"%1\"==\"list\" (echo fmt& echo go.laravel.com)\r\n@echo app\r\n"
+	}
+	for path, content := range map[string]string{
+		filepath.Join(root, "bin", name):                     script,
+		filepath.Join(root, "go", "1.27.3", "bin", "go"+exe): "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// goApp is a parked folder with a Laravel for Go app in it.
+func goApp(t *testing.T, c *config.Config) {
+	t.Helper()
+	parked := t.TempDir()
+	if err := os.Mkdir(filepath.Join(parked, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(parked, "app", "go.mod"), "module app\n\ngo 1.27\n\nrequire go.laravel.com v0.1.0\n")
+	writeFile(t, filepath.Join(parked, "app", "package.json"), `{"scripts": {"dev": "concurrently"}}`)
+	c.Parked = []string{parked}
+}
+
 // nodeApp is a parked folder with a Node.js app in it.
 func nodeApp(t *testing.T, c *config.Config) {
 	t.Helper()
@@ -101,6 +135,9 @@ func siteStatus(t *testing.T, client *api.Client, name string) api.SiteStatus {
 	st, err := client.Status(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(st.SiteTypes) != len(sitetype.All()) || st.SiteTypes[0] != (api.SiteType{Key: "php", Name: "PHP"}) || !st.SiteTypes[1].DevServer {
+		t.Fatalf("site types: %+v", st.SiteTypes)
 	}
 	for _, s := range st.Sites {
 		if s.Name == name {
@@ -130,16 +167,16 @@ func TestARustSiteRunsLaravelDevOnItsFirstRequest(t *testing.T) {
 
 	// Without Rust and the Laravel CLI, Flock installs them (here there is nothing to install
 	// from), and the site says so.
-	if s := siteStatus(t, client, "app"); s.Type != config.TypeRust || s.NodeServer == nil || !strings.Contains(s.NodeServer.Problem, "Rust and the Laravel CLI") {
-		t.Fatalf("without laravel: %+v %+v", s, s.NodeServer)
+	if s := siteStatus(t, client, "app"); s.Type != config.TypeRust || s.DevServer == nil || !strings.Contains(s.DevServer.Problem, "Rust and the Laravel CLI") {
+		t.Fatalf("without laravel: %+v %+v", s, s.DevServer)
 	}
 	fakeLaravel(t, root)
 	if _, err := client.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	s := siteStatus(t, client, "app")
-	if s.NodeServer.Problem != "" || s.NodeServer.State != api.NodeSleeping || s.NodeServer.Log != "rust-app" || s.NodeServer.Command != "laravel dev" || s.PHP != "" {
-		t.Fatalf("before the first request: %+v %+v", s, s.NodeServer)
+	if s.DevServer.Problem != "" || s.DevServer.State != api.DevSleeping || s.DevServer.Log != "rust-app" || s.DevServer.Command != "laravel dev" || s.PHP != "" {
+		t.Fatalf("before the first request: %+v %+v", s, s.DevServer)
 	}
 
 	if code, page, _ := getPage(t, cfg, "app.test"); code != http.StatusServiceUnavailable || page != "node-starting" {
@@ -158,20 +195,68 @@ func TestARustSiteRunsLaravelDevOnItsFirstRequest(t *testing.T) {
 	}
 	// It is built first, then told its address and the URL it is served at.
 	log := readLog(t, root, "rust-app")
-	begin, built, start := strings.Index(log, rustBuildMarker), strings.Index(log, "Compiling app v0.1.0"), strings.Index(log, rustStartMarker)
+	begin, built, start := strings.Index(log, sitetype.BuildMarker), strings.Index(log, "Compiling app v0.1.0"), strings.Index(log, sitetype.StartMarker)
 	if !strings.Contains(log, "laravel dev for http://app.test") || begin < 0 || built < begin || start < built {
 		t.Fatalf("log:\n%s", log)
 	}
-	if s := siteStatus(t, client, "app"); s.NodeServer.State != api.NodeRunning {
-		t.Fatalf("after it answered: %+v", s.NodeServer)
+	if s := siteStatus(t, client, "app"); s.DevServer.State != api.DevRunning {
+		t.Fatalf("after it answered: %+v", s.DevServer)
 	}
 
 	// Stopped, it sleeps until the next request.
 	if _, err := client.StopSite(context.Background(), "app"); err != nil {
 		t.Fatal(err)
 	}
-	if s := siteStatus(t, client, "app"); s.NodeServer.State != api.NodeSleeping {
-		t.Fatalf("after stopping: %+v", s.NodeServer)
+	if s := siteStatus(t, client, "app"); s.DevServer.State != api.DevSleeping {
+		t.Fatalf("after stopping: %+v", s.DevServer)
+	}
+}
+
+func TestAGoSiteRunsLaravelDevOnItsFirstRequest(t *testing.T) {
+	root, cfg := testRoot(t, func(c *config.Config) { goApp(t, c) })
+	client := startDaemon(t, root)
+
+	// Without the Laravel CLI, Flock installs it and Go (here there is nothing to install from),
+	// and the site says so.
+	if s := siteStatus(t, client, "app"); s.Type != config.TypeGo || s.TypeName != "Go" || s.DevServer == nil || !s.DevServer.Builds || !strings.Contains(s.DevServer.Problem, "Go and the Laravel CLI") ||
+		!strings.Contains(s.DevServer.Problem, "flock go install") {
+		t.Fatalf("without laravel: %+v %+v", s, s.DevServer)
+	}
+	fakeLaravel(t, root)
+	fakeGo(t, root)
+	if _, err := client.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := siteStatus(t, client, "app")
+	if s.DevServer.Problem != "" || s.DevServer.State != api.DevSleeping || s.DevServer.Log != "go-app" || s.DevServer.Command != "laravel dev" || s.PHP != "" {
+		t.Fatalf("before the first request: %+v %+v", s, s.DevServer)
+	}
+
+	if code, page, _ := getPage(t, cfg, "app.test"); code != http.StatusServiceUnavailable || page != "node-starting" {
+		t.Fatalf("first request: %d %q", code, page)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		code, _, body := getPage(t, cfg, "app.test")
+		if code == http.StatusOK && body == "dev server for app.test" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the dev server didn't answer: %d\n%s\nlog:\n%s", code, body, readLog(t, root, "go-app"))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Its packages are counted and it is built, then told its address and the URL it is served at.
+	log := readLog(t, root, "go-app")
+	counting, begin, start := strings.Index(log, "Flock: counting the packages"), strings.Index(log, sitetype.BuildMarker), strings.Index(log, sitetype.StartMarker)
+	if !strings.Contains(log, "laravel dev for http://app.test") || counting < 0 || begin < counting || start < begin || strings.Contains(log, "Flock: the build failed") {
+		t.Fatalf("log:\n%s", log)
+	}
+	if p := sitetype.Of(config.TypeGo).(sitetype.Builder).BuildProgress([]byte(log[:start]), ""); p.Count != 1 || p.Total != 3 {
+		t.Fatalf("the build compiled %d of %d packages\nlog:\n%s", p.Count, p.Total, log)
+	}
+	if s := siteStatus(t, client, "app"); s.DevServer.State != api.DevRunning {
+		t.Fatalf("after it answered: %+v", s.DevServer)
 	}
 }
 
@@ -181,12 +266,12 @@ func TestANodeSiteStartsOnItsFirstRequest(t *testing.T) {
 	client := startDaemon(t, root)
 
 	s := siteStatus(t, client, "app")
-	if s.Type != config.TypeNode || s.NodeServer == nil || s.NodeServer.State != api.NodeSleeping || s.NodeServer.Log != "node-app" {
-		t.Fatalf("before the first request: %+v %+v", s, s.NodeServer)
+	if s.Type != config.TypeNode || s.TypeName != "Node.js" || s.DevServer == nil || s.DevServer.State != api.DevSleeping || s.DevServer.Log != "node-app" || s.DevServer.Builds {
+		t.Fatalf("before the first request: %+v %+v", s, s.DevServer)
 	}
-	port := s.NodeServer.Port
-	if port < firstNodePort || port >= firstNodePort+nodePorts || s.NodeServer.Command != "npm run dev -- --port "+strconv.Itoa(port) {
-		t.Fatalf("port %d, command %q", port, s.NodeServer.Command)
+	port := s.DevServer.Port
+	if port < firstDevPort || port >= firstDevPort+devPorts || s.DevServer.Command != "npm run dev -- --port "+strconv.Itoa(port) {
+		t.Fatalf("port %d, command %q", port, s.DevServer.Command)
 	}
 
 	// The first request starts the dev server and gets the page that waits for it.
@@ -209,8 +294,8 @@ func TestANodeSiteStartsOnItsFirstRequest(t *testing.T) {
 	if body != "dev server for app.test" {
 		t.Fatalf("got %q", body)
 	}
-	if s := siteStatus(t, client, "app"); s.NodeServer.State != api.NodeRunning || s.NodeServer.Port != port {
-		t.Fatalf("after it answered: %+v", s.NodeServer)
+	if s := siteStatus(t, client, "app"); s.DevServer.State != api.DevRunning || s.DevServer.Port != port {
+		t.Fatalf("after it answered: %+v", s.DevServer)
 	}
 	if log := readLog(t, root, "node-app"); !strings.Contains(log, "npm run dev -- --port "+strconv.Itoa(port)) {
 		t.Fatalf("npm didn't get the port:\n%s", log)
@@ -226,15 +311,15 @@ func TestANodeSiteWhoseDevServerExitsSaysWhy(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		s := siteStatus(t, client, "app")
-		if s.NodeServer.State == api.NodeFailed {
+		if s.DevServer.State == api.DevFailed {
 			// No node_modules: that's what to fix first.
-			if !strings.Contains(s.NodeServer.Problem, "npm install") {
-				t.Fatalf("problem: %q", s.NodeServer.Problem)
+			if !strings.Contains(s.DevServer.Problem, "npm install") {
+				t.Fatalf("problem: %q", s.DevServer.Problem)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("not failed: %+v", s.NodeServer)
+			t.Fatalf("not failed: %+v", s.DevServer)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -254,9 +339,9 @@ func TestRestartWakesANodeSite(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(20 * time.Second)
-	for siteStatus(t, client, "app").NodeServer.State != api.NodeRunning {
+	for siteStatus(t, client, "app").DevServer.State != api.DevRunning {
 		if time.Now().After(deadline) {
-			t.Fatalf("not running: %+v\n%s", siteStatus(t, client, "app").NodeServer, readLog(t, root, "node-app"))
+			t.Fatalf("not running: %+v\n%s", siteStatus(t, client, "app").DevServer, readLog(t, root, "node-app"))
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -266,18 +351,18 @@ func TestRestartWakesANodeSite(t *testing.T) {
 // after it.
 func quickSleep(t *testing.T, idle time.Duration) {
 	t.Helper()
-	oldIdle, oldCheck := nodeIdle, nodeSleepCheck
-	nodeIdle, nodeSleepCheck = idle, 50*time.Millisecond
-	t.Cleanup(func() { nodeIdle, nodeSleepCheck = oldIdle, oldCheck })
+	oldIdle, oldCheck := devIdle, devSleepCheck
+	devIdle, devSleepCheck = idle, 50*time.Millisecond
+	t.Cleanup(func() { devIdle, devSleepCheck = oldIdle, oldCheck })
 }
 
 // waitNode waits until the site's dev server is in state.
 func waitNode(t *testing.T, client *api.Client, root, state string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
-	for siteStatus(t, client, "app").NodeServer.State != state {
+	for siteStatus(t, client, "app").DevServer.State != state {
 		if time.Now().After(deadline) {
-			t.Fatalf("not %s: %+v\n%s", state, siteStatus(t, client, "app").NodeServer, readLog(t, root, "node-app"))
+			t.Fatalf("not %s: %+v\n%s", state, siteStatus(t, client, "app").DevServer, readLog(t, root, "node-app"))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -290,10 +375,10 @@ func TestAnIdleNodeSiteGoesToSleepAndWakesAgain(t *testing.T) {
 	client := startDaemon(t, root)
 
 	getPage(t, cfg, "app.test")
-	waitNode(t, client, root, api.NodeRunning)
-	port := siteStatus(t, client, "app").NodeServer.Port
+	waitNode(t, client, root, api.DevRunning)
+	port := siteStatus(t, client, "app").DevServer.Port
 
-	waitNode(t, client, root, api.NodeSleeping)
+	waitNode(t, client, root, api.DevSleeping)
 	if answers("http://localhost:" + strconv.Itoa(port)) {
 		t.Fatal("the sleeping dev server still holds its port")
 	}
@@ -302,7 +387,7 @@ func TestAnIdleNodeSiteGoesToSleepAndWakesAgain(t *testing.T) {
 	if code, page, _ := getPage(t, cfg, "app.test"); page != "node-starting" {
 		t.Fatalf("waking: %d %q", code, page)
 	}
-	waitNode(t, client, root, api.NodeRunning)
+	waitNode(t, client, root, api.DevRunning)
 }
 
 func TestAnOpenHotReloadConnectionKeepsANodeSiteAwake(t *testing.T) {
@@ -312,7 +397,7 @@ func TestAnOpenHotReloadConnectionKeepsANodeSiteAwake(t *testing.T) {
 	client := startDaemon(t, root)
 
 	getPage(t, cfg, "app.test")
-	waitNode(t, client, root, api.NodeRunning)
+	waitNode(t, client, root, api.DevRunning)
 
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(cfg.Ports.HTTP), 2*time.Second)
 	if err != nil {
@@ -327,12 +412,12 @@ func TestAnOpenHotReloadConnectionKeepsANodeSiteAwake(t *testing.T) {
 
 	// Several idle periods pass with the tab open.
 	time.Sleep(5 * time.Second)
-	if s := siteStatus(t, client, "app").NodeServer.State; s != api.NodeRunning {
+	if s := siteStatus(t, client, "app").DevServer.State; s != api.DevRunning {
 		t.Fatalf("slept with a hot-reload connection open: %s", s)
 	}
 
 	conn.Close()
-	waitNode(t, client, root, api.NodeSleeping)
+	waitNode(t, client, root, api.DevSleeping)
 }
 
 func TestStoppingANodeSitePutsItToSleep(t *testing.T) {
@@ -341,13 +426,13 @@ func TestStoppingANodeSitePutsItToSleep(t *testing.T) {
 	client := startDaemon(t, root)
 
 	getPage(t, cfg, "app.test")
-	waitNode(t, client, root, api.NodeRunning)
-	port := siteStatus(t, client, "app").NodeServer.Port
+	waitNode(t, client, root, api.DevRunning)
+	port := siteStatus(t, client, "app").DevServer.Port
 
 	if _, err := client.StopSite(context.Background(), "app"); err != nil {
 		t.Fatal(err)
 	}
-	if s := siteStatus(t, client, "app").NodeServer.State; s != api.NodeSleeping || answers("http://localhost:"+strconv.Itoa(port)) {
+	if s := siteStatus(t, client, "app").DevServer.State; s != api.DevSleeping || answers("http://localhost:"+strconv.Itoa(port)) {
 		t.Fatalf("after the stop: %s", s)
 	}
 	if _, err := client.StopSite(context.Background(), "missing"); err == nil {
@@ -384,8 +469,8 @@ func TestANodeSitesWorktreeRunsADevServerOfItsOwn(t *testing.T) {
 
 	wt := siteStatus(t, client, "feature.app")
 	parent := siteStatus(t, client, "app")
-	if wt.Type != config.TypeNode || wt.NodeServer == nil || wt.NodeServer.Port == parent.NodeServer.Port || wt.NodeServer.Log != "node-feature.app" {
-		t.Fatalf("worktree %+v %+v, site %+v", wt, wt.NodeServer, parent.NodeServer)
+	if wt.Type != config.TypeNode || wt.DevServer == nil || wt.DevServer.Port == parent.DevServer.Port || wt.DevServer.Log != "node-feature.app" {
+		t.Fatalf("worktree %+v %+v, site %+v", wt, wt.DevServer, parent.DevServer)
 	}
 
 	getPage(t, cfg, "feature.app.test")
@@ -403,31 +488,23 @@ func TestANodeSitesWorktreeRunsADevServerOfItsOwn(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	// Only the worktree's dev server runs: the site's own sleeps until it's visited.
-	if s := siteStatus(t, client, "app").NodeServer.State; s != api.NodeSleeping {
+	if s := siteStatus(t, client, "app").DevServer.State; s != api.DevSleeping {
 		t.Fatalf("the site's dev server: %s", s)
 	}
 }
 
 func TestNextJSListensOnLoopbackAndANewNodeVersionRestarts(t *testing.T) {
-	for script, next := range map[string]bool{
-		"next dev": true, "next dev --turbopack": true, "prisma generate && next dev": true,
-		"vite": false, "nuxt dev": false, "nextra dev": false, "astro dev": false,
-	} {
-		if nextDev.MatchString(script) != next {
-			t.Errorf("%q: next dev %v", script, !next)
-		}
-	}
-
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "package.json"), `{"scripts": {"dev": "next dev --turbopack"}}`)
 	d := &daemon{root: t.TempDir(), restarts: map[string]int{}}
 	cfg := config.Default()
 	site := config.Site{Name: "web", Path: dir, Type: config.TypeNode}
-	spec := d.nodeSpec(cfg, site, 22001, "22", "http://web.test")
+	dev, _ := sitetype.Dev(site.Kind())
+	spec, _ := d.devSpec(cfg, site, dev, 22001, "22", "http://web.test")
 	if !strings.HasSuffix(spec.Shell, "--port 22001 --hostname 127.0.0.1") {
 		t.Errorf("next dev isn't bound to loopback: %q", spec.Shell)
 	}
-	if other := d.nodeSpec(cfg, site, 22001, "24", "http://web.test"); reflect.DeepEqual(spec.Env, other.Env) {
+	if other, _ := d.devSpec(cfg, site, dev, 22001, "24", "http://web.test"); reflect.DeepEqual(spec.Env, other.Env) {
 		t.Error("another Node.js version gives the same spec, so the server wouldn't restart")
 	}
 	// Only the site's own domain: Vite before 8 takes the variable as one name.
@@ -438,8 +515,8 @@ func TestNextJSListensOnLoopbackAndANewNodeVersionRestarts(t *testing.T) {
 
 func TestPreferredNodePortsAreStableAndInRange(t *testing.T) {
 	for _, name := range []string{"app", "shop", "feature-x.shop"} {
-		p := preferredNodePort(name)
-		if p != preferredNodePort(name) || p < firstNodePort || p >= firstNodePort+nodePorts {
+		p := preferredDevPort(name)
+		if p != preferredDevPort(name) || p < firstDevPort || p >= firstDevPort+devPorts {
 			t.Fatalf("%s: %d", name, p)
 		}
 	}

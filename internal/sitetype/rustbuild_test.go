@@ -1,11 +1,8 @@
-package daemon
+package sitetype
 
 import (
 	"strings"
 	"testing"
-	"time"
-
-	"flock/internal/web"
 )
 
 func TestRustBuildReadsWhatTheBuildIsDoing(t *testing.T) {
@@ -19,33 +16,33 @@ func TestRustBuildReadsWhatTheBuildIsDoing(t *testing.T) {
 		first         bool
 		output        string // a line it has to show
 	}{
-		{name: "nothing built yet", log: building, phase: web.PhaseCompiling, first: true},
+		{name: "nothing built yet", log: building, phase: PhaseCompiling, first: true},
 		{name: "fetching the crates", log: building + "    Updating crates.io index\n  Downloaded tokio v1.48.0\n",
-			phase: web.PhaseCompiling, detail: "Downloading crates", first: true, output: "Downloaded tokio v1.48.0"},
+			phase: PhaseCompiling, detail: "Downloading crates", first: true, output: "Downloaded tokio v1.48.0"},
 		{name: "the first build", log: "an older run\n" + started + "[server] Server running at `http://127.0.0.1:22001`.\n" +
 			building + "   Compiling proc-macro2 v1.0.103\n   Compiling serde v1.0.228\r\n   Compiling laravel-rust v0.1.3\n",
-			phase: web.PhaseCompiling, detail: "laravel-rust v0.1.3", count: 3, first: true, output: "Compiling serde v1.0.228"},
+			phase: PhaseCompiling, detail: "laravel-rust v0.1.3", count: 3, first: true, output: "Compiling serde v1.0.228"},
 		{name: "built, the server is coming up", log: started + "[server] \x1b[32m[nodemon] starting `cargo run`\x1b[39m\n" +
 			"[queue] Processing jobs from `database:default`.\n[server]     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s\n[server]      Running `target/debug/my-app`\n"},
 		{name: "running", log: started + "[server] Server running at `http://127.0.0.1:22001`. Press Ctrl+C to stop.\n[server] GET     200  /  9.1ms\n"},
 		{name: "rebuilding after a change", log: started + "[server] Server running at `http://127.0.0.1:22001`.\n" +
 			"[server] \x1b[32m[nodemon] restarting due to changes...\x1b[39m\n[server]    Compiling my-app v0.1.0 (/code/my-app)\n",
-			phase: web.PhaseCompiling, detail: "my-app v0.1.0", count: 1, output: "Compiling my-app v0.1.0"},
+			phase: PhaseCompiling, detail: "my-app v0.1.0", count: 1, output: "Compiling my-app v0.1.0"},
 		{name: "a build that fails", log: building + "   Compiling my-app v0.1.0 (/code/my-app)\nerror[E0425]: cannot find value `x` in this scope\n --> src/routes/web.rs:7:5\n" +
 			"error: could not compile `my-app` (lib) due to 1 previous error\nFlock: starting the dev server\n[vite]   VITE+ v1.8.0  ready in 322 ms\n",
-			phase: web.PhaseBuildFailed, output: "error[E0425]: cannot find value `x` in this scope"},
+			phase: PhaseBuildFailed, output: "error[E0425]: cannot find value `x` in this scope"},
 		{name: "laravel dev's build fails too", log: started + "[server]    Compiling my-app v0.1.0 (/code/my-app)\n[server] error: could not compile `my-app` (lib) due to 1 previous error\n" +
 			"[server] \x1b[31m[nodemon] app crashed - waiting for file changes before starting...\x1b[39m\n",
-			phase: web.PhaseBuildFailed, output: "error: could not compile `my-app` (lib) due to 1 previous error"},
+			phase: PhaseBuildFailed, output: "error: could not compile `my-app` (lib) due to 1 previous error"},
 		{name: "the failed build's own output", log: started + "[vite]   LARAVEL   plugin v3.2.0\n[server] GET     200  /  9.1ms\n[server] [nodemon] restarting due to changes...\n" +
 			"[queue] error[E0425]: the queue worker's copy\n[server]    Compiling my-app v0.1.0 (/code/my-app)\n[server] error[E0425]: cannot find value `x` in this scope\n" +
 			"[server]  --> src/routes/web.rs:7:5\n[server] [nodemon] app crashed - waiting for file changes before starting...\n",
-			phase: web.PhaseBuildFailed, output: "error[E0425]: cannot find value `x` in this scope\n --> src/routes/web.rs:7:5"},
+			phase: PhaseBuildFailed, output: "error[E0425]: cannot find value `x` in this scope\n --> src/routes/web.rs:7:5"},
 		{name: "fixed after a failed build", log: building + "error: could not compile `my-app` (lib) due to 1 previous error\nFlock: starting the dev server\n" +
 			"[server] [nodemon] app crashed - waiting for file changes before starting...\n[server] [nodemon] restarting due to changes...\n" +
 			"[server]    Compiling my-app v0.1.0 (/code/my-app)\n[server]     Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.02s\n"},
 		{name: "a long-running server, past Flock's lines", log: "[server] GET     200  /  9.1ms\n[server] [nodemon] restarting due to changes...\n[server] error[E0308]: mismatched types\n",
-			phase: web.PhaseBuildFailed, output: "error[E0308]: mismatched types"},
+			phase: PhaseBuildFailed, output: "error[E0308]: mismatched types"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			phase, detail, count, output, first := rustBuild([]byte(tc.log))
@@ -59,13 +56,5 @@ func TestRustBuildReadsWhatTheBuildIsDoing(t *testing.T) {
 				t.Fatalf("output has escape sequences or Flock's own lines:\n%s", output)
 			}
 		})
-	}
-}
-
-func TestAFailedLaravelCLIInstallIsRetriedLaterAndLater(t *testing.T) {
-	for n, want := range map[int]time.Duration{1: time.Minute, 2: 2 * time.Minute, 5: 16 * time.Minute, 7: time.Hour, 40: time.Hour} {
-		if got := laravelRetry(n); got != want {
-			t.Errorf("after %d failures: %v, want %v", n, got, want)
-		}
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"flock/internal/php"
 	"flock/internal/postgres"
 	"flock/internal/project"
+	"flock/internal/sitetype"
 )
 
 // additive marks tools that change something but never remove anything.
@@ -88,15 +89,15 @@ func (s *server) addWriteTools(srv *mcp.Server) {
 			"working on the project gets it); pin without a version pins the one the site uses now.\n" +
 			"- add_domain (domain): an extra domain, a subdomain (\"tenant1\" → tenant1.<site>.test) or an alias (\"my-app-2.test\").\n" +
 			"- set_server (server, worker): run PHP through FastCGI (PHP-FPM) or FrankenPHP, optionally in Octane's worker mode.\n" +
-			"- set_type (type): serve it as a php site, or as a node or rust (Laravel for Rust) app, whose dev server (npm run dev, laravel dev) Flock starts on the first visit.\n" +
+			"- set_type (type): serve it as a php site, or as a node, rust (Laravel for Rust) or go (Laravel for Go) app, whose dev server (npm run dev, laravel dev) Flock starts on the first visit.\n" +
 			"- reverb_on / reverb_off: run or stop the Laravel app's Reverb server, reached at wss://<site>.test/app; site_info shows the .env lines it needs.\n" +
-			"- restart: restart a FrankenPHP site's process, e.g. so Octane workers load changed code, or a Node.js or Rust app's dev server.\n" +
+			"- restart: restart a FrankenPHP site's process, e.g. so Octane workers load changed code, or a Node.js, Rust or Go app's dev server.\n" +
 			"- restart_reverb: restart the site's Reverb server, e.g. so it loads changed code.\n" +
-			"- stop: stop a Node.js or Rust app's dev server until the site's next request (it also stops after 30 idle minutes).",
+			"- stop: stop a Node.js, Rust or Go app's dev server until the site's next request (it also stops after 30 idle minutes).",
 		Annotations: additive(false),
 		InputSchema: schema[updateSiteIn](map[string][]any{
 			"action": {"secure", "unsecure", "isolate", "unisolate", "pin", "unpin", "add_domain", "set_server", "set_type", "reverb_on", "reverb_off", "restart", "restart_reverb", "stop"},
-			"type":   {"php", "node", "rust"},
+			"type":   {"php", "node", "rust", "go"},
 			"tool":   {"php", "node"},
 			"server": {"fastcgi", "frankenphp"},
 			"worker": {"classic", "octane"},
@@ -827,8 +828,8 @@ func (s *server) updateSite(ctx context.Context, _ *mcp.CallToolRequest, in upda
 		st, err = s.Daemon.UpdateSite(ctx, site.Name, change)
 		msg = fmt.Sprintf("%s now runs on %s.", site.Name, in.Server)
 	case "set_type":
-		if in.Type != config.TypePHP && in.Type != config.TypeNode && in.Type != config.TypeRust {
-			return nil, siteActionOut{}, errors.New("set_type needs type: php, node or rust")
+		if !sitetype.Valid(in.Type) {
+			return nil, siteActionOut{}, errors.New("set_type needs type: " + config.Types)
 		}
 		st, err = s.Daemon.UpdateSite(ctx, site.Name, api.SiteChange{Type: &in.Type})
 		msg = fmt.Sprintf("%s is served as a %s site.", site.Name, config.TypeName(in.Type))

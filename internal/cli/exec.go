@@ -16,6 +16,7 @@ import (
 	"flock/internal/config"
 	"flock/internal/dumps"
 	"flock/internal/envutil"
+	"flock/internal/golang"
 	"flock/internal/node"
 	"flock/internal/php"
 	"flock/internal/postgres"
@@ -24,7 +25,7 @@ import (
 )
 
 // tools are the commands Flock puts on PATH as shims.
-var tools = slices.Concat([]string{"php", "composer", "node", "npm", "npx", "redis-cli", "valkey-cli", rust.CLITool}, rust.Tools, postgres.ClientTools)
+var tools = slices.Concat([]string{"php", "composer", "node", "npm", "npx", "redis-cli", "valkey-cli", rust.CLITool}, rust.Tools, golang.Tools, postgres.ClientTools)
 
 // cliAliases are other names for the flock command, installed next to it. On Linux `flk` is also
 // the one that never hands a call to util-linux's flock (see PassThrough).
@@ -59,7 +60,7 @@ func newExecCommand() *cobra.Command {
 			}
 
 			path, argv, env, err := resolveTool(s, cwd, args[0], args[1:])
-			// The Laravel CLI comes with Flock, and Rust with the Laravel CLI's first need of it.
+			// The Laravel CLI comes with Flock, and Rust or Go with the Laravel CLI's first need of it.
 			if installed, installErr := installMissingRust(cmd.Context(), s, err); installErr != nil {
 				return installErr
 			} else if installed {
@@ -211,12 +212,26 @@ func resolveTool(s *state, cwd, tool string, args []string) (path string, argv, 
 				env = []string{"PATH=" + dirs + string(os.PathListSeparator) + os.Getenv("PATH")}
 			}
 			if tool == rust.CLITool {
-				// What it runs (cargo, for a Rust app) may install Rust without asking.
+				// What it runs (cargo for a Rust app, go for a Go app) may install Rust or Go without asking.
 				env = []string{laravelCLIEnv + "=1"}
 			}
 			return path, append([]string{path}, args...), env, nil
 		}
 		return "", nil, nil, &rustMissingError{tool: tool}
+	}
+
+	if slices.Contains(golang.Tools, tool) {
+		// The user's own Go when they have one, else Flock's. A missing one is installed for the
+		// Laravel CLI (see installMissingRust), and offered otherwise.
+		if path = golang.UserTool(os.Getenv("PATH"), filepath.Join(s.root, "bin"), tool); path != "" {
+			return path, append([]string{path}, args...), nil, nil
+		}
+		if path = golang.Binary(s.root, tool); path != "" && fileExists(path) {
+			// The toolchain is found by where its go is: a GOROOT of another Go would mislead it.
+			env = []string{"GOROOT=", "PATH=" + golang.BinDir(s.root) + string(os.PathListSeparator) + os.Getenv("PATH")}
+			return path, append([]string{path}, args...), env, nil
+		}
+		return "", nil, nil, &goMissingError{}
 	}
 
 	if slices.Contains(postgres.ClientTools, tool) {

@@ -30,6 +30,8 @@ public struct Status: Decodable, Sendable, Equatable {
     /// Installed PHP versions whose build has no agent extension: they only capture dumps.
     public var captureUnsupported: [String]
     public var sites: [Site]
+    /// The types a site can be, in the order they are offered.
+    public var siteTypes: [SiteTypeInfo]
     /// Names served by a server of their own, e.g. a dashboard or an object store (`flock proxy`).
     public var proxies: [Proxy]
     public var processes: [Process]
@@ -115,21 +117,50 @@ public struct Status: Decodable, Sendable, Equatable {
         }
     }
 
-    /// What a site is; the raw values are the API's. Daemons from before types say nothing: PHP.
-    public enum SiteType: String, Decodable, Sendable, Hashable {
-        case php
-        /// A Node.js app whose dev server Flock runs.
-        case node
-        /// A Laravel for Rust app, whose `laravel dev` Flock runs as its dev server.
-        case rust
+    /// The key of a site's type, as the API names it: "php", "node", "rust", "go". The daemon says
+    /// which types there are (see `Status.siteTypes`); a site without one is a PHP site.
+    public struct SiteType: RawRepresentable, Decodable, Sendable, Hashable {
+        public var rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+
+        public static let php = SiteType(rawValue: "php")
+        /// A Node.js app, which has a Node.js version to show.
+        public static let node = SiteType(rawValue: "node")
 
         public init(from decoder: Decoder) throws {
-            self = SiteType(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .php
+            let key = try decoder.singleValueContainer().decode(String.self)
+            self = key.isEmpty ? .php : SiteType(rawValue: key)
         }
     }
 
-    /// A Node.js or Rust site's dev server, which Flock starts on the site's first request.
-    public struct SiteNodeServer: Decodable, Sendable, Equatable {
+    /// A type a site can be, as the daemon lists them.
+    public struct SiteTypeInfo: Decodable, Sendable, Equatable, Identifiable {
+        public var key: SiteType
+        /// How it is shown: "Node.js".
+        public var name: String
+        /// A site of the type is served by a dev server Flock runs.
+        public var devServer: Bool
+
+        public var id: SiteType { key }
+
+        public init(key: SiteType, name: String, devServer: Bool) {
+            self.key = key
+            self.name = name
+            self.devServer = devServer
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(SiteType.self, forKey: .key)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? key.rawValue
+            devServer = try c.decodeIfPresent(Bool.self, forKey: .devServer) ?? false
+        }
+
+        enum CodingKeys: String, CodingKey { case key, name, devServer }
+    }
+
+    /// A Node.js, Rust or Go site's dev server, which Flock starts on the site's first request.
+    public struct SiteDevServer: Decodable, Sendable, Equatable {
         public var state: State
         public var port: Int
         public var command: String
@@ -137,6 +168,8 @@ public struct Status: Decodable, Sendable, Equatable {
         public var problem: String?
         /// The name of its service log: its output.
         public var log: String
+        /// Flock compiles the app before its dev server runs, rather than running the project's dev script.
+        public var builds: Bool
 
         public enum State: String, Decodable, Sendable {
             /// Not running until the next request.
@@ -152,7 +185,7 @@ public struct Status: Decodable, Sendable, Equatable {
             }
         }
 
-        enum CodingKeys: String, CodingKey { case state, port, command, problem, log }
+        enum CodingKeys: String, CodingKey { case state, port, command, problem, log, builds }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -161,6 +194,7 @@ public struct Status: Decodable, Sendable, Equatable {
             command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
             problem = try c.decodeIfPresent(String.self, forKey: .problem).flatMap { $0.isEmpty ? nil : $0 }
             log = try c.decodeIfPresent(String.self, forKey: .log) ?? ""
+            builds = try c.decodeIfPresent(Bool.self, forKey: .builds) ?? false
         }
     }
 
@@ -236,14 +270,16 @@ public struct Status: Decodable, Sendable, Equatable {
         public var branch: String
         /// How Flock set the worktree up; nil when it hasn't.
         public var worktree: WorktreeSetup?
-        /// A PHP site, or a Node.js or Rust app, which has `nodeServer` instead of the PHP settings.
+        /// The site's type, and how it is shown ("Node.js"). A site whose type has a dev server (a
+        /// Node.js, Rust or Go app) has `devServer` instead of the PHP settings.
         public var type: SiteType
-        public var nodeServer: SiteNodeServer?
+        public var typeName: String
+        public var devServer: SiteDevServer?
 
         public var id: String { name }
 
-        /// A Node.js or Rust app, served by its dev server.
-        public var hasDevServer: Bool { type != .php }
+        /// An app served by its dev server, rather than by PHP.
+        public var hasDevServer: Bool { devServer != nil }
 
         /// The site is reachable at a public share URL right now.
         public var shared: Bool { share?.state == .running }
@@ -282,7 +318,7 @@ public struct Status: Decodable, Sendable, Equatable {
             case name, domain, path, php, phpSource, phpPinned, phpFile, node, nodeSource, nodePinned, nodeFile, nodeShadowed
             case secured, parked, url, problem, notice, root, rootSource, rootPinned, rootFile, rootState, rootSuggestions
             case domains, debugging, server, worker, octaneAvailable, reverbAvailable, reverb, boost, share, parent, branch, worktree
-            case type, nodeServer
+            case type, typeName, devServer
             case frankenPHP = "frankenphp"
         }
 
@@ -324,8 +360,10 @@ public struct Status: Decodable, Sendable, Equatable {
             parent = try c.decodeIfPresent(String.self, forKey: .parent).flatMap { $0.isEmpty ? nil : $0 }
             branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
             worktree = try c.decodeIfPresent(WorktreeSetup.self, forKey: .worktree)
-            type = try c.decodeIfPresent(SiteType.self, forKey: .type) ?? .php
-            nodeServer = try c.decodeIfPresent(SiteNodeServer.self, forKey: .nodeServer)
+            let type = try c.decodeIfPresent(SiteType.self, forKey: .type) ?? .php
+            self.type = type
+            typeName = try c.decodeIfPresent(String.self, forKey: .typeName) ?? type.rawValue
+            devServer = try c.decodeIfPresent(SiteDevServer.self, forKey: .devServer)
         }
     }
 
@@ -575,7 +613,7 @@ public struct Status: Decodable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case version, pid, startedAt, dns, httpPort, httpsPort, mail, postgres, extras
         case xdebug, xdebugBreakpoints, dumps, captureOff, dumpsInPage, mailCount, dumpCount, eventCount, captureUnsupported
-        case sites, proxies, processes, warnings, channel, defaults
+        case sites, siteTypes, proxies, processes, warnings, channel, defaults
     }
 
     // Go omits empty slices (`omitempty`) or sends null; treat both as empty.
@@ -600,6 +638,7 @@ public struct Status: Decodable, Sendable, Equatable {
         eventCount = try c.decodeIfPresent(Int.self, forKey: .eventCount) ?? 0
         captureUnsupported = try c.decodeIfPresent([String].self, forKey: .captureUnsupported) ?? []
         sites = try c.decodeIfPresent([Site].self, forKey: .sites) ?? []
+        siteTypes = try c.decodeIfPresent([SiteTypeInfo].self, forKey: .siteTypes) ?? []
         proxies = try c.decodeIfPresent([Proxy].self, forKey: .proxies) ?? []
         processes = try c.decodeIfPresent([Process].self, forKey: .processes) ?? []
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
@@ -879,5 +918,147 @@ public struct LogEntry: Decodable, Sendable, Equatable, Identifiable {
         level = try c.decodeIfPresent(String.self, forKey: .level)?.lowercased() ?? "info"
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
         details = try c.decodeIfPresent(String.self, forKey: .details) ?? ""
+    }
+}
+
+/// A template New App offers, from GET /v1/apps/templates (api.AppTemplate): the daemon names
+/// them, so the app keeps no list of its own.
+public struct AppTemplate: Decodable, Sendable, Equatable, Identifiable {
+    /// What a creation is asked for with: "laravel-rust".
+    public var key: String
+    /// How the template is shown: "Laravel for Rust".
+    public var name: String
+    /// The key of the type of site it makes.
+    public var siteType: String
+    /// Whether it takes a running MySQL or MariaDB.
+    public var requiresDb: Bool
+    /// What its first app has Flock download before it is made, which takes a few minutes: a
+    /// toolchain that isn't installed yet ("Rust"), "" when there is nothing.
+    public var downloads: String
+
+    public var id: String { key }
+
+    public init(key: String, name: String, siteType: String = "php", requiresDb: Bool = false, downloads: String = "") {
+        self.key = key
+        self.name = name
+        self.siteType = siteType
+        self.requiresDb = requiresDb
+        self.downloads = downloads
+    }
+
+    enum CodingKeys: String, CodingKey { case key, name, siteType, requiresDb, downloads }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? key
+        siteType = try c.decodeIfPresent(String.self, forKey: .siteType) ?? "php"
+        requiresDb = try c.decodeIfPresent(Bool.self, forKey: .requiresDb) ?? false
+        downloads = try c.decodeIfPresent(String.self, forKey: .downloads) ?? ""
+    }
+}
+
+/// The creation of an app (api.AppJob): POST /v1/apps starts it, GET /v1/apps/{name} follows it.
+public struct AppJob: Decodable, Sendable, Equatable {
+    /// The site's name, which the creation is followed and cancelled by.
+    public var name: String
+    public var path: String
+    /// "running", "done" or "failed".
+    public var state: String
+    /// What a running creation does now, in the daemon's words.
+    public var step: String
+    /// Why it failed.
+    public var error: String
+
+    public var isRunning: Bool { state == "running" }
+    public var isDone: Bool { state == "done" }
+
+    public init(name: String, path: String = "", state: String, step: String = "", error: String = "") {
+        self.name = name
+        self.path = path
+        self.state = state
+        self.step = step
+        self.error = error
+    }
+
+    enum CodingKeys: String, CodingKey { case name, path, state, step, error }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+        step = try c.decodeIfPresent(String.self, forKey: .step) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+}
+
+/// POST /v1/apps (api.AppCreate).
+public struct CreateAppRequest: Encodable, Sendable, Equatable {
+    public var name: String
+    public var parentDir: String
+    /// A template's key.
+    public var template: String
+    /// The service of a template that takes a database, nil for the first that runs.
+    public var dbService: String?
+    public var secured: Bool
+
+    public init(
+        name: String,
+        parentDir: String,
+        template: String,
+        dbService: String? = nil,
+        secured: Bool = false
+    ) {
+        self.name = name
+        self.parentDir = parentDir
+        self.template = template
+        self.dbService = dbService
+        self.secured = secured
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case parentDir = "parent_dir"
+        case template
+        case dbService = "db_service"
+        case secured
+    }
+
+    private static let invalidNameCharacters: Set<UnicodeScalar> = Set(#"/\:*?"<>|"#.unicodeScalars)
+    private static let reservedNames: Set<String> = [
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ]
+
+    /// Hostname label matching `config.SiteName` on the daemon.
+    public static func slug(_ name: String) -> String {
+        let mapped = name.lowercased().unicodeScalars.map { s -> Character in
+            ((s >= "a" && s <= "z") || (s >= "0" && s <= "9") || s == "-") ? Character(s) : "-"
+        }
+        return String(mapped).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    /// Checks a project folder name against `apps.ValidateName` on the daemon and returns its hostname label.
+    public static func validateName(_ folder: String) -> String? {
+        if folder.isEmpty
+            || folder == "."
+            || folder == ".."
+            || folder.unicodeScalars.contains(where: { invalidNameCharacters.contains($0) })
+            || folder.trimmingCharacters(in: .whitespacesAndNewlines) != folder
+            || folder.hasSuffix(".")
+            || isReservedName(folder)
+        {
+            return nil
+        }
+        let label = slug(folder)
+        guard !label.isEmpty, label.count <= 63 else { return nil }
+        return label
+    }
+
+    private static func isReservedName(_ name: String) -> Bool {
+        let stem = name.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return reservedNames.contains(stem.uppercased())
     }
 }

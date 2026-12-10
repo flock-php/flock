@@ -1,7 +1,8 @@
 // Package rust installs what a Laravel for Rust app is built and run with, from the binaries
 // manifest: the Rust toolchain (rustc, cargo, clippy, rustfmt) into <root>/rust/<version>/ and the
 // Laravel CLI (`laravel new`, `laravel dev`) into <root>/laravel-cli/<version>/. Flock has one
-// version of each: the newest the channel publishes.
+// version of each: the newest the channel publishes. A Laravel for Go app runs with the same
+// Laravel CLI, and its toolchain is installed the same way (see package golang).
 //
 // Someone who has Rust already (rustup) keeps it: Flock's shims run theirs, and Flock installs its
 // own toolchain only when there is none (see UserTool). The Laravel CLI is always Flock's once it
@@ -20,6 +21,7 @@ import (
 	"strings"
 
 	"flock/internal/binaries"
+	"flock/internal/fsutil"
 )
 
 // The packages' names in the binaries manifest.
@@ -35,16 +37,45 @@ var Tools = []string{"cargo", "rustc", "rustdoc", "rustfmt"}
 // CLITool is the Laravel CLI's command.
 const CLITool = "laravel"
 
-// name is how a package is called in messages.
+// name is how a package is called in messages. The installer installs Go as well (see package
+// golang, which builds on this one).
 func name(pkg string) string {
-	if pkg == CLI {
+	switch pkg {
+	case CLI:
 		return "the Laravel CLI"
+	case "go":
+		return "Go"
 	}
 	return "Rust"
 }
 
 // Dir is where a package's versions are installed.
 func Dir(root, pkg string) string { return filepath.Join(root, pkg) }
+
+// Current is the name of the link beside a package's version that points at it: <root>/go/current
+// is the installed Go whatever its version, a path an editor's settings can keep (its GOROOT).
+const Current = "current"
+
+// LinkCurrent points <root>/<pkg>/current at the installed version of a package, and does nothing
+// when there is none. An install by another process (a shim's beside the daemon's) can replace
+// that version meanwhile: the link is made again when what it points at is gone.
+func LinkCurrent(root, pkg string) error {
+	dir := Dir(root, pkg)
+	for range 3 {
+		version := Installed(root, pkg)
+		if version == "" {
+			return nil
+		}
+		target := filepath.Join(dir, version)
+		if err := fsutil.LinkDir(target, filepath.Join(dir, Current)); err != nil {
+			return err
+		}
+		if _, err := os.Stat(target); err == nil {
+			return nil
+		}
+	}
+	return nil
+}
 
 // Installed is the newest installed version of a package, "" when there is none.
 func Installed(root, pkg string) string {
@@ -54,7 +85,7 @@ func Installed(root, pkg string) string {
 	}
 	newest := ""
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() || e.Name() == Current || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		if newest == "" || binaries.CompareVersions(e.Name(), newest) > 0 {
@@ -117,14 +148,15 @@ func Latest(manifest *binaries.Manifest, pkg string) (binaries.Version, bool) {
 	return binaries.Version{}, false
 }
 
-// Installer installs the toolchain and the Laravel CLI from the manifest.
+// Installer installs a toolchain (Rust, or Go: golang.Toolchain) and the Laravel CLI from the manifest.
 type Installer struct {
 	Root    string            // Flock data directory
 	Catalog *binaries.Catalog // the manifest of the configured channel
 	HTTP    *http.Client      // defaults to http.DefaultClient
 }
 
-// Install installs the newest published release of a package (Toolchain or CLI), keeping only it.
+// Install installs the newest published release of a package (Toolchain, CLI or golang.Toolchain),
+// keeping only it.
 // It returns the version and is a no-op when that one is installed.
 func (i *Installer) Install(ctx context.Context, pkg string) (string, error) {
 	if i.Catalog == nil {
@@ -141,6 +173,7 @@ func (i *Installer) Install(ctx context.Context, pkg string) (string, error) {
 	dir := Dir(i.Root, pkg)
 	dest := filepath.Join(dir, release.Version)
 	if _, err := os.Stat(dest); err == nil {
+		_ = LinkCurrent(i.Root, pkg)
 		return release.Version, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -163,14 +196,18 @@ func (i *Installer) Install(ctx context.Context, pkg string) (string, error) {
 	if err := os.Rename(unpacked, dest); err != nil {
 		// Another install of this release (the daemon's and a shim's at once) put it there first.
 		if _, statErr := os.Stat(dest); statErr == nil {
+			_ = LinkCurrent(i.Root, pkg)
 			return release.Version, nil
 		}
 		return "", err
 	}
+	// The link moves to the new version before the old one goes. A link that can't be made doesn't
+	// fail the install: nothing of Flock's goes through it.
+	_ = fsutil.LinkDir(dest, filepath.Join(dir, Current))
 	// One version of each: the older ones go.
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
-			if e.IsDir() && e.Name() != release.Version && !strings.HasPrefix(e.Name(), ".") {
+			if e.IsDir() && e.Name() != release.Version && e.Name() != Current && !strings.HasPrefix(e.Name(), ".") {
 				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}

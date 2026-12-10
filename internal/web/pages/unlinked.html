@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
-<title>{{html .Host}} · {{if eq (placeholder "http.vars.flock_node_state") "failed"}}Didn&rsquo;t start{{else if eq (placeholder "http.vars.flock_node_phase") "installing"}}Installing{{else if eq (placeholder "http.vars.flock_node_phase") "compiling"}}Building{{else if eq (placeholder "http.vars.flock_node_phase") "build-failed"}}Build failed{{else if placeholder "http.vars.flock_node_site"}}Starting{{else if placeholder "http.vars.flock_down_site"}}Not running{{else if placeholder "http.vars.flock_php_state"}}Needs PHP{{else if placeholder "http.vars.flock_root_site"}}No document root{{else if placeholder "http.vars.flock_site"}}Not secured{{else}}Not linked{{end}} · Flock</title>
+<title>{{html .Host}} · {{if eq (placeholder "http.vars.flock_dev_state") "failed"}}Didn&rsquo;t start{{else if eq (placeholder "http.vars.flock_dev_phase") "installing"}}Installing{{else if eq (placeholder "http.vars.flock_dev_phase") "compiling"}}Building{{else if eq (placeholder "http.vars.flock_dev_phase") "build-failed"}}Build failed{{else if placeholder "http.vars.flock_dev_site"}}Starting{{else if placeholder "http.vars.flock_down_site"}}Not running{{else if placeholder "http.vars.flock_php_state"}}Needs PHP{{else if placeholder "http.vars.flock_root_site"}}No document root{{else if placeholder "http.vars.flock_site"}}Not secured{{else}}Not linked{{end}} · Flock</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%230f172a'/%3E%3Cg fill='%23effcfd' transform='translate(1 0) scale(.9) translate(0 1)'%3E%3Ccircle cx='30.4' cy='13.8' r='4.8'/%3E%3Cpath d='M33.4 9.8Q40.2 6.2 46.6 5.8 41 8.4 35.2 13.2ZM29.4 30.6 45 19.6 31.4 25.4ZM25.6 17.4C23.6 25 21.4 30.6 19.4 35L15.8 39.8 21.2 41.6 22 38.6C26 35 29.2 30.8 31.8 24.4 33 21.4 33.6 18.8 33 16.8ZM24.55 18.36C24.27 15.27 21.69 13.44 19.47 13.19 15.28 10.45 8.88 7.47 3.75 5.07L7.19 12.76 8.69 16.9 11.07 20.5 14.25 23.39 18.3 25.75 25.3 29.79Z'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 /*
@@ -170,7 +170,7 @@ h1 {
 @media (prefers-reduced-motion: reduce) { .waiting::before { animation: none; } }
 .elapsed { margin-left: 0.75rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
 
-/* A Rust app being compiled: what is built right now, how far the build is, and its output. */
+/* A Rust or Go app being compiled: what is built right now, how far the build is, and its output. */
 .build { margin: 2rem auto 0; max-width: 38rem; text-align: left; }
 .build .waiting { margin-top: 1.25rem; }
 .build-status { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-family: var(--mono); font-size: 0.8125rem; color: var(--muted); }
@@ -292,19 +292,22 @@ footer code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-sof
 {{$rootFile := placeholder "http.vars.flock_root_file"}}
 {{$rootSuggestions := list}}{{with placeholder "http.vars.flock_root_suggestions"}}{{$rootSuggestions = splitList "|" .}}{{end}}
 {{$rootPick := "<folder>"}}{{if $rootSuggestions}}{{$rootPick = first $rootSuggestions}}{{end}}
-{{/* Set for a Node.js or Rust site whose dev server doesn't answer yet: its name, the server's state
+{{/* Set for a Node.js, Rust or Go site whose dev server doesn't answer yet: its name, the server's state
      (sleeping, starting, failed) and why it failed. */}}
-{{$nodeSite := placeholder "http.vars.flock_node_site"}}
-{{$nodeState := placeholder "http.vars.flock_node_state"}}
-{{$nodeProblem := placeholder "http.vars.flock_node_problem"}}
-{{/* What a starting server waits for (installing, compiling, build-failed), and how far a build is. */}}
-{{$nodePhase := placeholder "http.vars.flock_node_phase"}}
-{{$nodeDetail := placeholder "http.vars.flock_node_detail"}}
-{{$nodeCount := placeholder "http.vars.flock_node_count"}}
-{{$nodeTotal := placeholder "http.vars.flock_node_total"}}
-{{$nodePercent := placeholder "http.vars.flock_node_percent"}}
-{{$nodeElapsed := placeholder "http.vars.flock_node_elapsed"}}
-{{$nodeOutput := placeholder "http.vars.flock_node_output"}}
+{{$nodeSite := placeholder "http.vars.flock_dev_site"}}
+{{$nodeState := placeholder "http.vars.flock_dev_state"}}
+{{$nodeProblem := placeholder "http.vars.flock_dev_problem"}}
+{{/* What a starting server waits for (installing, compiling, build-failed), and how far a build is.
+     The site's type says what is installed and compiled: Rust and its crates, or Go and its packages. */}}
+{{$nodeLang := "Rust"}}{{$nodeUnits := "crates"}}{{$nodeFirst := "takes a few minutes"}}
+{{if eq (placeholder "http.vars.flock_dev_kind") "go"}}{{$nodeLang = "Go"}}{{$nodeUnits = "packages"}}{{$nodeFirst = "can take a minute or two"}}{{end}}
+{{$nodePhase := placeholder "http.vars.flock_dev_phase"}}
+{{$nodeDetail := placeholder "http.vars.flock_dev_detail"}}
+{{$nodeCount := placeholder "http.vars.flock_dev_count"}}
+{{$nodeTotal := placeholder "http.vars.flock_dev_total"}}
+{{$nodePercent := placeholder "http.vars.flock_dev_percent"}}
+{{$nodeElapsed := placeholder "http.vars.flock_dev_elapsed"}}
+{{$nodeOutput := placeholder "http.vars.flock_dev_output"}}
 {{/* Set for a proxy whose server doesn't answer: its name and its upstream (without http://). */}}
 {{$downSite := placeholder "http.vars.flock_down_site"}}
 {{$downUpstream := placeholder "http.vars.flock_down_upstream"}}
@@ -371,20 +374,20 @@ footer code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-sof
             <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Your app shows here as soon as it answers&hellip;</p>
 {{else if eq $nodePhase "installing"}}
             <div class="eyebrow">Installing</div>
-            <h1>Installing Rust&hellip;</h1>
+            <h1>Installing {{$nodeLang}}&hellip;</h1>
             <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
             <p class="lead">
-                <strong>{{html $nodeSite}}</strong> is a Rust app. Flock is downloading Rust and the Laravel CLI, which it does once.
+                <strong>{{html $nodeSite}}</strong> is a {{$nodeLang}} app. Flock is downloading {{$nodeLang}} and the Laravel CLI, which it does once.
                 Then it compiles the app and starts it.
             </p>
-            <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Downloading Rust and the Laravel CLI&hellip;{{if $nodeElapsed}} <span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</p>
+            <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Downloading {{$nodeLang}} and the Laravel CLI&hellip;{{if $nodeElapsed}} <span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</p>
 {{else if eq $nodePhase "compiling"}}
             <div class="eyebrow">Building</div>
             <h1>Compiling the app&hellip;</h1>
             <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
             <p class="lead">
 {{if $nodeTotal}}
-                <strong>{{html $nodeSite}}</strong> is a Rust app, and it is compiled before it starts. The first build takes a few minutes;
+                <strong>{{html $nodeSite}}</strong> is a {{$nodeLang}} app, and it is compiled before it starts. The first build {{$nodeFirst}};
                 after that, only what changed is built again.
 {{else}}
                 Flock is building <strong>{{html $nodeSite}}</strong> again, with what changed. This page shows the app as soon as it answers.
@@ -393,7 +396,7 @@ footer code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-sof
             <div class="build" data-wait data-page="node-{{html $nodeState}}">
                 <div class="build-status">
                     <span class="build-what">{{if $nodeDetail}}{{if $nodeCount}}Compiling {{end}}{{html $nodeDetail}}{{else}}Getting ready{{end}}&hellip;</span>
-                    <span class="build-count">{{if and $nodeCount $nodeTotal}}{{html $nodeCount}} of about {{html $nodeTotal}} crates{{else if $nodeCount}}{{html $nodeCount}} compiled{{end}}{{if $nodeElapsed}}<span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</span>
+                    <span class="build-count">{{if and $nodeCount $nodeTotal}}{{html $nodeCount}} of about {{html $nodeTotal}} {{$nodeUnits}}{{else if $nodeCount}}{{html $nodeCount}} compiled{{end}}{{if $nodeElapsed}}<span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</span>
                 </div>
                 <div class="build-bar{{if not $nodePercent}} build-bar-unknown{{end}}" role="progressbar" aria-label="Build progress"{{if $nodePercent}} aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{html $nodePercent}}"{{end}}><span{{if $nodePercent}} style="width: {{html $nodePercent}}%"{{end}}></span></div>
 {{if $nodeOutput}}

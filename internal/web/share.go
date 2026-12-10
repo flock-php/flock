@@ -38,9 +38,9 @@ type Share struct {
 	Domain string
 	Origin string
 	// Node is the Node.js site's name: its visitors start its dev server like the site's own do
-	// (see Site.Node), e.g. after it was stopped while the share ran.
-	Node string
-	// A Laravel for Rust app's share has both Proxy (its server, which `laravel dev` runs) and
+	// (see Site.Dev), e.g. after it was stopped while the share ran.
+	Dev string
+	// A Laravel for Rust or for Go app's share has both Proxy (its server, which `laravel dev` runs) and
 	// Public: it is guarded like a PHP share (see shareBlock) rather than like a Node.js app's. The
 	// app's own server answers, and Vite's dev server is never reached. The server is one process
 	// for the developer and the visitors, so debug mode can't be switched off for a request as PHP's
@@ -48,10 +48,10 @@ type Share struct {
 	// (see maskWriter).
 }
 
-// nodeShareBlock serves a Node.js app's share from its dev server, with the same forwarded headers
+// devShareBlock serves a Node.js app's share from its dev server, with the same forwarded headers
 // as a PHP share's. flock_share blocks dotfiles but the dev servers' own folders (see
-// blockedNodeSharePath). A Rust app's share (see Share.Public) is guarded as a PHP share is.
-func nodeShareBlock(s Share) string {
+// blockedNodeSharePath). A Rust or Go app's share (see Share.Public) is guarded as a PHP share is.
+func devShareBlock(s Share) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nhttp://:%d {\n\tbind 127.0.0.1\n\timport flock_site\n", s.Port)
 	b.WriteString("\theader {\n\t\tX-Robots-Tag \"noindex, nofollow\"\n\t\tReferrer-Policy same-origin\n\t}\n")
@@ -66,8 +66,8 @@ func nodeShareBlock(s Share) string {
 	default:
 		fmt.Fprintf(&b, "\tflock_share * %s %s\n", quote(s.Public), maskErrors)
 	}
-	if s.Node != "" {
-		fmt.Fprintf(&b, "\tflock_wake %s\n", quote(s.Node))
+	if s.Dev != "" {
+		fmt.Fprintf(&b, "\tflock_wake %s\n", quote(s.Dev))
 	}
 	fmt.Fprintf(&b, "\treverse_proxy %s {\n", quote(s.Proxy))
 	for _, h := range [][2]string{
@@ -99,7 +99,7 @@ func nodeShareBlock(s Share) string {
 //   - search engines are asked not to index it, and links out don't send the tunnel's URL along.
 func shareBlock(s Share) string {
 	if s.Proxy != "" {
-		return nodeShareBlock(s)
+		return devShareBlock(s)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nhttp://:%d {\n\tbind 127.0.0.1\n\timport flock_site\n", s.Port)
@@ -195,7 +195,7 @@ func (s *shareHandler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 
 func (s shareHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	if s.Public == "" {
-		// A Node.js app's share (see nodeShareBlock).
+		// A Node.js app's share (see devShareBlock).
 		if blockedNodeSharePath(r.URL.Path) {
 			return caddyhttp.Error(http.StatusNotFound, nil)
 		}
@@ -218,7 +218,7 @@ func (s shareHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next cad
 }
 
 // maskWriter replaces the body of a failure (any 5xx) with a plain "Server Error", as JSON when the
-// app answered in JSON. A Laravel for Rust app in debug mode answers a failure with the error, its
+// app answered in JSON. A Laravel for Rust or for Go app in debug mode answers a failure with the error, its
 // source and the request; a share's visitors get what the app shows with debug mode off. Other
 // responses pass through.
 type maskWriter struct {

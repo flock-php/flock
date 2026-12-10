@@ -68,8 +68,9 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     public bool ShowsMenuSeparator => HasPins && HasUnpins;
     public bool HasMenu => HasPins || HasUnpins;
 
-    // The types in the order of the type picker's items.
-    private static readonly string[] Types = [Status.SiteType.Php, Status.SiteType.Node, Status.SiteType.Rust];
+    // The types a site can be, in the order of the type picker's items: the daemon's list.
+    private List<Status.SiteTypeInfo> types = [];
+    public IReadOnlyList<string> TypeNames { get; private set; } = [];
 
     // Site: its type, HTTPS, the domains besides its own and the document root.
     public int TypeIndex
@@ -86,7 +87,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
             {
                 return;
             }
-            var change = value < Types.Length ? Types[value] : Status.SiteType.Php;
+            var change = value < types.Count ? types[value].Key : Status.SiteType.Php;
             var name = site.Name;
             host.Start(name, () => host.UpdateSiteAsync(name, new SiteChange(Type: change), null), false);
         }
@@ -199,7 +200,9 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         Row = row;
         status = current;
         IsShown = true;
-        typeIndex = Math.Max(0, Array.IndexOf(Types, value.Type));
+        types = current?.SiteTypes ?? [];
+        TypeNames = Same(TypeNames, types.Select(type => type.Name).ToList());
+        typeIndex = Math.Max(0, types.FindIndex(type => type.Key == value.Type));
         typeShown = typeIndex;
         securedShown = row?.Secured ?? value.Secured;
 
@@ -233,7 +236,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         Reverb.Update(value, row, restartingReverb);
         Worktrees = (current?.WorktreesOf(value.Name) ?? []).Select(worktree => new WorktreeItemViewModel(host, worktree)).ToList();
 
-        Refresh(nameof(RootItems));
+        Refresh(nameof(TypeNames), nameof(RootItems));
     }
 
     private void SetVersion(SiteChange change, Func<Action?> draft)

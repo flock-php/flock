@@ -70,3 +70,29 @@ func TestTheUsersOwnToolIsFoundPastFlocksShims(t *testing.T) {
 		t.Fatalf("no laravel anywhere, found %q", got)
 	}
 }
+
+func TestTheCurrentLinkFollowsTheInstalledVersion(t *testing.T) {
+	root := t.TempDir()
+	if err := LinkCurrent(root, "go"); err != nil {
+		t.Fatalf("nothing installed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "go", Current)); err == nil {
+		t.Fatal("a link without an installed version")
+	}
+
+	for _, version := range []string{"1.27.3", "1.27.4", "1.27.4"} {
+		touch(t, filepath.Join(root, "go", version, "bin", exe("go")))
+		touch(t, filepath.Join(root, "go", version, "is-"+version))
+		if err := LinkCurrent(root, "go"); err != nil {
+			t.Fatal(err)
+		}
+		// The link isn't taken for a version.
+		if v := Installed(root, "go"); v != version {
+			t.Fatalf("installed Go: %q, want %q", v, version)
+		}
+		// Read through the link, which is a junction on Windows: only this version has the file.
+		if _, err := os.Stat(filepath.Join(root, "go", Current, "is-"+version)); err != nil {
+			t.Fatalf("current doesn't point at %s: %v", version, err)
+		}
+	}
+}

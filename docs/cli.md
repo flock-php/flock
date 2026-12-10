@@ -28,12 +28,13 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 
 | Command | Description |
 | --- | --- |
+| `flock app create <name> [--template <template>] [--php 8.4] [--db-service <service>] [--secure]` | Create a project from a template in a new subdirectory and link it as `<name>.test` |
 | `flock park [dir]` | Serve every subdirectory of `dir` as `<subdir>.test` |
 | `flock unpark [dir]` | Stop serving a parked directory (alias: `forget`) |
 | `flock link [name] [--php 8.4] [--secure] [--domain <domain>]` | Serve the current directory as `<name>.test`, or as `--domain` |
 | `flock unlink [name]` | Remove a linked site |
 | `flock sites` | List linked and parked sites, and proxies |
-| `flock type <php\|node\|rust> [site]` | Serve a site as a PHP site, or as a Node.js or Rust app, whose dev server Flock runs |
+| `flock type <php\|node\|rust\|go> [site]` | Serve a site as a PHP site, or as a Node.js, Rust or Go app, whose dev server Flock runs |
 | `flock proxy <name> <port\|host:port\|url> [--secure] [--command <cmd>] [--dir <dir>] [--stop-command <cmd>]` | Proxy `<name>.test` to a local service, e.g. a dashboard or a Docker container; with `--command`, Flock can start and stop its server |
 | `flock unproxy <name>` | Stop serving a proxy |
 | `flock proxies` | List proxies |
@@ -53,6 +54,26 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | `flock share [name] [--allow <email>] [--debug]` | Share a site at a temporary public URL until you press <kbd>Ctrl</kbd>+<kbd>C</kbd> |
 | `flock share [name] --stop` | Stop sharing a site (e.g. one shared from the app) |
 
+### Creating an application
+
+```sh
+flock app create my-app
+flock app create my-api --template laravel-rust
+flock app create my-blog --template wordpress
+```
+
+Creates a project in `<name>` from a template and links it as `<name>.test`. Existing folders, sites, and proxies are never overwritten.
+
+| Template | What it creates |
+| --- | --- |
+| `laravel` | A Laravel app (the default) |
+| `laravel-rust` | A [Laravel for Rust](rust.md) app |
+| `laravel-go` | A [Laravel for Go](go.md) app |
+| `wordpress` | The newest WordPress, with a database of its own and `wp-config.php` filled in |
+| `empty` | An empty folder |
+
+The daemon creates the app, so Flock has to be running; the command names each step, and <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels the creation and removes what it made. The Laravel templates run the `laravel new` that comes with Flock: the first Laravel for Rust or for Go app also downloads its toolchain, which takes a few minutes. `wordpress` needs MySQL or MariaDB running: `--db-service` picks one when both are. `--php` sets the PHP version of a PHP site.
+
 ## PHP & Node.js
 
 | Command | Description |
@@ -65,6 +86,8 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | `flock node default <major>` | Set the default Node.js version |
 | `flock rust install` | Install Rust and the Laravel CLI, or update them to the newest release (Flock installs both by itself: the Laravel CLI with Flock, Rust when a Rust app first needs it) |
 | `flock rust list` | Show the Rust and Laravel CLI the commands run |
+| `flock go install` | Install Go and the Laravel CLI, or update them to the newest release (Flock installs both by itself: the Laravel CLI with Flock, Go when a Go app first needs it) |
+| `flock go list` | Show the Go and Laravel CLI the commands run |
 | `flock isolate <php\|node> <version> [--site <site>]` | Use a version for this site, on this machine only |
 | `flock unisolate <php\|node> [--site <site>]` | Remove an isolation |
 | `flock isolated` | List every site's versions and where they come from |

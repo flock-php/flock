@@ -128,6 +128,9 @@ msgstr "Needs attention · {version}"
 msgid "app.not_running"
 msgstr "Flock is not running"
 
+msgid "app.outcome_unknown"
+msgstr "The connection failed. The change may have completed; refresh its state before retrying."
+
 msgid "app.program_uses_ports"
 msgstr "{program} uses {ports}."
 
@@ -1467,7 +1470,7 @@ msgstr "Default ({tool} {version})"
 msgid "sites.dev_server"
 msgstr "Dev server"
 
-#. A Rust site's dev server; laravel dev is a command
+#. A Rust or Go site's dev server; laravel dev is a command
 msgid "sites.dev_server_footnote_rust"
 msgstr "Flock builds the app and runs laravel dev when the site is visited, and stops it after 30 minutes without visits."
 
@@ -1567,6 +1570,59 @@ msgid "sites.n_worktrees"
 msgid_plural "sites.n_worktrees"
 msgstr[0] "{n} worktree"
 msgstr[1] "{n} worktrees"
+
+msgid "sites.new_app"
+msgstr "New App…"
+
+msgid "sites.new_app_browse"
+msgstr "Browse…"
+
+msgid "sites.new_app_create"
+msgstr "Create"
+
+msgid "sites.new_app_creating"
+msgstr "Creating the app…"
+
+msgid "sites.new_app_db_service"
+msgstr "Database service"
+
+msgid "sites.new_app_db_service_auto"
+msgstr "Auto (MySQL or MariaDB)"
+
+#. {name}: a toolchain, such as Rust or Go
+msgid "sites.new_app_downloads"
+msgstr "The first app of this kind also downloads {name}, which takes a few minutes."
+
+msgid "sites.new_app_folder"
+msgstr "Folder"
+
+msgid "sites.new_app_hint_requires_db"
+msgstr "This template requires MySQL or MariaDB to be running (start one in Services)."
+
+msgid "sites.new_app_https"
+msgstr "Serve over HTTPS"
+
+msgid "sites.new_app_load_error"
+msgstr "Couldn't load app templates"
+
+msgid "sites.new_app_name"
+msgstr "Name"
+
+msgid "sites.new_app_parent_folder"
+msgstr "Parent folder"
+
+#. {scheme}: http or https, {tld}: the local TLD
+msgid "sites.new_app_preview_hint"
+msgstr "Choose a name and folder to serve at {scheme}://<name>.{tld}."
+
+msgid "sites.new_app_template"
+msgstr "Template"
+
+msgid "sites.new_app_title"
+msgstr "New application"
+
+msgid "sites.new_app_tooltip"
+msgstr "Create a new project from a template and link it as a site"
 
 msgid "sites.no_public_www_web_or"
 msgstr "No public/, www/, web/ or webroot/ with an index.php was found, so Flock shows a page instead of the site. Choose the folder with the app's index.php."
@@ -1916,7 +1972,7 @@ msgstr "tenant1, a.b or {site}-2.{tld}"
 msgid "sites.tool_version_is_set_for"
 msgstr "{tool} {version} is set for this site on this machine (isolated)."
 
-#. A site's type: PHP, Node.js or Rust
+#. A site's type: PHP, Node.js, Rust or Go
 msgid "sites.type"
 msgstr "Type"
 

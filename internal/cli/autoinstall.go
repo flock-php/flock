@@ -16,6 +16,7 @@ import (
 	"golang.org/x/term"
 
 	"flock/internal/api"
+	"flock/internal/golang"
 	"flock/internal/node"
 	"flock/internal/php"
 	"flock/internal/postgres"
@@ -33,16 +34,32 @@ func (e *rustMissingError) Error() string {
 	return "Rust is not installed (install it with `flock rust install`)"
 }
 
-// laravelCLIEnv is set for what Flock's laravel shim runs: a Rust shim under it (the cargo that
-// `laravel new --rust` or an app's command runs) installs Rust without asking, with or without a
-// terminal, as the person asked for a Rust app.
+// goMissingError reports that a Go shim (go, gofmt) found neither Flock's toolchain nor another.
+type goMissingError struct{}
+
+func (e *goMissingError) Error() string {
+	return "Go is not installed (install it with `flock go install`)"
+}
+
+// laravelCLIEnv is set for what Flock's laravel shim runs: a Rust or Go shim under it (the cargo
+// or go that `laravel new` or an app's command runs) installs its toolchain without asking, with
+// or without a terminal, as the person asked for a Rust or a Go app.
 const laravelCLIEnv = "FLOCK_LARAVEL_CLI"
 
 // installMissingRust installs, without asking, what a shim found missing (err) when that is the
 // Laravel CLI (small, and Flock's to keep: the daemon installs it too, see ensureLaravelCLI) or
-// Rust for the Laravel CLI. It reports whether it installed something.
+// Rust or Go for the Laravel CLI. It reports whether it installed something.
 func installMissingRust(ctx context.Context, s *state, err error) (bool, error) {
 	var rustErr *rustMissingError
+	var goErr *goMissingError
+	if errors.As(err, &goErr) {
+		if os.Getenv(laravelCLIEnv) == "" {
+			return false, nil
+		}
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+		defer stop()
+		return true, installRustPackages(ctx, s, os.Stderr, golang.Toolchain)
+	}
 	if !errors.As(err, &rustErr) {
 		return false, nil
 	}
@@ -63,16 +80,30 @@ func installRust(ctx context.Context, s *state, out io.Writer) error {
 	return installRustPackages(ctx, s, out, rust.Toolchain, rust.CLI)
 }
 
-// installRustPackages installs or updates the given ones of rust.Toolchain and rust.CLI.
+// installGo installs the Go toolchain and the Laravel CLI, whichever is missing.
+func installGo(ctx context.Context, s *state, out io.Writer) error {
+	return installRustPackages(ctx, s, out, golang.Toolchain, rust.CLI)
+}
+
+// installRustPackages installs or updates the given ones of rust.Toolchain, golang.Toolchain and
+// rust.CLI.
 func installRustPackages(ctx context.Context, s *state, out io.Writer, packages ...string) error {
 	installer := &rust.Installer{Root: s.root, Catalog: s.binaries()}
-	for _, pkg := range []struct{ name, label string }{{rust.Toolchain, "Rust"}, {rust.CLI, "the Laravel CLI"}} {
+	shims := filepath.Join(s.root, "bin")
+	for _, pkg := range []struct{ name, label string }{{rust.Toolchain, "Rust"}, {golang.Toolchain, "Go"}, {rust.CLI, "the Laravel CLI"}} {
 		if !slices.Contains(packages, pkg.name) {
 			continue
 		}
-		// Someone's own Rust (rustup) is used as it is.
-		if own := rust.UserTool(os.Getenv("PATH"), filepath.Join(s.root, "bin"), "cargo"); pkg.name == rust.Toolchain && own != "" {
-			fmt.Fprintf(out, "using the Rust that is installed already (%s)\n", own)
+		// Someone's own Rust (rustup) or Go is used as it is.
+		own := ""
+		switch pkg.name {
+		case rust.Toolchain:
+			own = rust.UserTool(os.Getenv("PATH"), shims, "cargo")
+		case golang.Toolchain:
+			own = golang.UserTool(os.Getenv("PATH"), shims, "go")
+		}
+		if own != "" {
+			fmt.Fprintf(out, "using the %s that is installed already (%s)\n", pkg.label, own)
 			continue
 		}
 		before := rust.Installed(s.root, pkg.name)
@@ -150,6 +181,7 @@ func offerInstall(ctx context.Context, s *state, err error) (bool, error) {
 	var phpErr *phpMissingError
 	var nodeErr *node.NotInstalledError
 	var rustErr *rustMissingError
+	var goErr *goMissingError
 	var question string
 	var install func(ctx context.Context) error
 
@@ -178,6 +210,13 @@ func offerInstall(ctx context.Context, s *state, err error) (bool, error) {
 			question = fmt.Sprintf("Rust isn't installed. Download Rust %s (%d MB) and install it now?", v.Version, v.Size>>20)
 		}
 		install = func(ctx context.Context) error { return installRust(ctx, s, os.Stderr) }
+
+	case errors.As(err, &goErr):
+		question = "Go isn't installed. Download and install it now?"
+		if v, ok := rust.Latest(s.binaries().Manifest(), golang.Toolchain); ok && v.Size > 0 {
+			question = fmt.Sprintf("Go isn't installed. Download Go %s (%d MB) and install it now?", v.Version, v.Size>>20)
+		}
+		install = func(ctx context.Context) error { return installGo(ctx, s, os.Stderr) }
 
 	// Valkey speaks Redis' protocol, and its valkey-cli is the same as redis-cli.
 	case errors.Is(err, errRedisMissing):

@@ -110,7 +110,7 @@ struct WorktreeDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if worktree.hasDevServer {
-                NodeDevServerSection(site: worktree)
+                DevServerSection(site: worktree)
             }
             section("worktrees.new.database") {
                 field("worktrees.new.database") {
