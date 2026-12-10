@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.4.0](https://github.com/flock-php/flock/compare/v1.3.0...v1.4.0) (2026-12-10)
+
+
+### Features
+
+* create apps from built-in templates as a daemon job with progress, replacing apps.conf ([42c01fc](https://github.com/flock-php/flock/commit/42c01fc50d484e03590cdd21a5c110be9d5aed0e))
+* create new project based on templates ([ff8f883](https://github.com/flock-php/flock/commit/ff8f883d7a154a127982a3ed265c19387d980f55))
+
+
+### Bug Fixes
+
+* accept the cancellation of an app's creation in the CLI instead of reporting it as failed ([1b43fa1](https://github.com/flock-php/flock/commit/1b43fa1f32836d242614fc51b24d3761239a3d70))
+* Flock starts at login only when its app is set to launch then ([4628a9d](https://github.com/flock-php/flock/commit/4628a9dfad17de2ed19ae72097c3faedaf5531a1))
+* keep the Linux progress dialog usable and isolate the toolchain test from the machine ([29d038c](https://github.com/flock-php/flock/commit/29d038c2c3fe9eab65cb7eab4202ec6676184b5b))
+* **lang:** give the changed sign-in texts new keys, as their meaning changed ([c74048e](https://github.com/flock-php/flock/commit/c74048eb3510c5a959f784ced936664ed1ddfe3a))
+* quitting Flock leaves nothing running, also after a login or restart ([04ca1a7](https://github.com/flock-php/flock/commit/04ca1a774a452af6b5afd641c3279b71d50926f2)), closes [#246](https://github.com/flock-php/flock/issues/246) [#247](https://github.com/flock-php/flock/issues/247)
+* quitting Flock stops everything, and "Launch at login" decides what starts ([a6a9fdf](https://github.com/flock-php/flock/commit/a6a9fdfe7eb7453a965ce38c0d1cf17787b25234))
+* refuse archive entries written through links or linking outside the archive ([6f3461f](https://github.com/flock-php/flock/commit/6f3461fdb142db22fc44078183402f29f360b618))
+* the macOS app finds the daemon's agent where it moved, and setup no longer says the daemon starts at login ([0ee4113](https://github.com/flock-php/flock/commit/0ee411323b29beeacc1bd4477efeb16ecbdabfa0))
+
+
+### Style
+
+* format the Linux app's login switch ([a36543e](https://github.com/flock-php/flock/commit/a36543e9ad9f41662897b9b0b301749f0a366fa2))
+
 ## [1.3.0](https://github.com/flock-php/flock/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
