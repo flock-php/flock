@@ -1745,6 +1745,54 @@
     <data name="Sites_FrankenphpRunningWorker" xml:space="preserve">
         <value>Работает FrankenPHP {0} с PHP {1} · режим воркера</value>
     </data>
+    <data name="Sites_NewApp" xml:space="preserve">
+        <value>Новое приложение…</value>
+    </data>
+    <data name="Sites_NewAppBrowse" xml:space="preserve">
+        <value>Обзор…</value>
+    </data>
+    <data name="Sites_NewAppCreate" xml:space="preserve">
+        <value>Создать</value>
+    </data>
+    <data name="Sites_NewAppCreating" xml:space="preserve">
+        <value>Создание приложения…</value>
+    </data>
+    <data name="Sites_NewAppDbService" xml:space="preserve">
+        <value>Служба базы данных</value>
+    </data>
+    <data name="Sites_NewAppDbServiceAuto" xml:space="preserve">
+        <value>Авто (MySQL или MariaDB)</value>
+    </data>
+    <data name="Sites_NewAppDownloads" xml:space="preserve">
+        <value>Первое приложение такого рода также загружает {0}; это занимает несколько минут.</value>
+    </data>
+    <data name="Sites_NewAppFolder" xml:space="preserve">
+        <value>Папка</value>
+    </data>
+    <data name="Sites_NewAppHintRequiresDb" xml:space="preserve">
+        <value>Этот шаблон требует, чтобы MySQL или MariaDB были запущены (запустите одну в Службах).</value>
+    </data>
+    <data name="Sites_NewAppHttps" xml:space="preserve">
+        <value>Обслуживать через HTTPS</value>
+    </data>
+    <data name="Sites_NewAppLoadError" xml:space="preserve">
+        <value>Не удалось загрузить шаблоны приложений</value>
+    </data>
+    <data name="Sites_NewAppName" xml:space="preserve">
+        <value>Имя</value>
+    </data>
+    <data name="Sites_NewAppPreviewHint" xml:space="preserve">
+        <value>Выберите имя и папку для обслуживания по адресу {0}://&lt;name&gt;.{1}.</value>
+    </data>
+    <data name="Sites_NewAppTemplate" xml:space="preserve">
+        <value>Шаблон</value>
+    </data>
+    <data name="Sites_NewAppTitle" xml:space="preserve">
+        <value>Новое приложение</value>
+    </data>
+    <data name="Sites_NewAppTooltip" xml:space="preserve">
+        <value>Создать новый проект из шаблона и связать его как сайт</value>
+    </data>
     <data name="Sites_NoOutputYet" xml:space="preserve">
         <value>Пока нет вывода.</value>
     </data>

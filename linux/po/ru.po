@@ -124,6 +124,9 @@ msgstr "Требует внимания · {version}"
 msgid "app.not_running"
 msgstr "Flock не запущен"
 
+msgid "app.outcome_unknown"
+msgstr "Соединение не удалось. Изменение могло завершиться; обновите его состояние перед повторной попыткой."
+
 msgid "app.program_uses_ports"
 msgstr "{program} использует {ports}."
 
@@ -1497,6 +1500,57 @@ msgid_plural "sites.n_worktrees"
 msgstr[0] "{n} рабочее дерево"
 msgstr[1] "{n} рабочих дерева"
 msgstr[2] "{n} рабочих деревьев"
+
+msgid "sites.new_app"
+msgstr "Новое приложение…"
+
+msgid "sites.new_app_browse"
+msgstr "Обзор…"
+
+msgid "sites.new_app_create"
+msgstr "Создать"
+
+msgid "sites.new_app_creating"
+msgstr "Создание приложения…"
+
+msgid "sites.new_app_db_service"
+msgstr "Служба базы данных"
+
+msgid "sites.new_app_db_service_auto"
+msgstr "Авто (MySQL или MariaDB)"
+
+msgid "sites.new_app_downloads"
+msgstr "Первое приложение такого рода также загружает {name}; это занимает несколько минут."
+
+msgid "sites.new_app_folder"
+msgstr "Папка"
+
+msgid "sites.new_app_hint_requires_db"
+msgstr "Этот шаблон требует, чтобы MySQL или MariaDB были запущены (запустите одну в Службах)."
+
+msgid "sites.new_app_https"
+msgstr "Обслуживать через HTTPS"
+
+msgid "sites.new_app_load_error"
+msgstr "Не удалось загрузить шаблоны приложений"
+
+msgid "sites.new_app_name"
+msgstr "Имя"
+
+msgid "sites.new_app_parent_folder"
+msgstr "Родительская папка"
+
+msgid "sites.new_app_preview_hint"
+msgstr "Выберите имя и папку для обслуживания по адресу {scheme}://<name>.{tld}."
+
+msgid "sites.new_app_template"
+msgstr "Шаблон"
+
+msgid "sites.new_app_title"
+msgstr "Новое приложение"
+
+msgid "sites.new_app_tooltip"
+msgstr "Создать новый проект из шаблона и связать его как сайт"
 
 msgid "sites.no_public_www_web_or"
 msgstr "Не найдено public/, www/, web/ или webroot/ с index.php, поэтому Flock показывает страницу вместо сайта. Выберите папку с index.php приложения."
