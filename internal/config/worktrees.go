@@ -217,10 +217,35 @@ func (c *Config) worktreeSites(byName map[string]Site) {
 }
 
 // SamePath reports whether a and b are the same folder, also when one goes through a symlink.
+// It compares filesystem identity, never the cleaned spelling: a spelling that only cleans to
+// the same string can still name a different folder — when a symlink sits before `..`, the kernel
+// resolves `..` from the symlink's target, not from the spelling, so `link/..` does not cancel.
+// Resolving symlinks first covers that case; os.SameFile covers the case-insensitive case, where
+// two spellings of one folder differ only in case. The one exception is an identical spelling,
+// which always names the same folder (or nothing at all) — re-linking a folder stored verbatim
+// stays allowed even when the folder is gone. When either path cannot be statted the answer is
+// false — the caller treats that as "different", which can only refuse a link, never silently
+// replace one.
 func SamePath(a, b string) bool { return samePath(a, b) }
 
 func samePath(a, b string) bool {
-	return filepath.Clean(a) == filepath.Clean(b) || realPath(a) == realPath(b)
+	if a == b {
+		return true
+	}
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		if rb, err := filepath.EvalSymlinks(b); err == nil && ra == rb {
+			return true
+		}
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 
 // realPath resolves symlinks so a parked folder and the path git recorded compare equal
@@ -230,4 +255,19 @@ func realPath(path string) string {
 		return real
 	}
 	return filepath.Clean(path)
+}
+
+// CleanPath is filepath.Clean for a folder a caller asked to link, with
+// one correction: Clean rewrites `..` lexically, so when a symlink sits
+// before the `..` the cleaned spelling can name a different folder from
+// the one the kernel opens — and a collision check against the cleaned
+// spelling would then bless the wrong folder. When the cleaned spelling
+// is not the same folder, the resolved path is returned instead. A path
+// that cannot be resolved keeps the cleaned spelling, as before.
+func CleanPath(path string) string {
+	cleaned := filepath.Clean(path)
+	if samePath(cleaned, path) {
+		return cleaned
+	}
+	return realPath(path)
 }

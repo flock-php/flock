@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -193,5 +194,116 @@ func TestAWorktreeWinsOverTheSameSubdomainOfItsSite(t *testing.T) {
 	acme, _ := cfg.FindSite("acme")
 	if _, err := cfg.NormalizeDomain(acme, "api"); err == nil {
 		t.Error("adding a worktree's domain as a subdomain must be refused")
+	}
+}
+
+// samePath is the folder-identity predicate: spellings that resolve to one
+// directory match, and a path that cannot be statted never matches.
+func TestSamePath(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a")
+	b := filepath.Join(root, "b")
+	if err := os.Mkdir(a, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !samePath(a, a) {
+		t.Error("a path is the same folder as itself")
+	}
+	if !samePath(a, filepath.Join(root, "a", "..", "a")) {
+		t.Error("a spelling with . and .. still names the same folder")
+	}
+	if samePath(a, b) {
+		t.Error("two different folders must not be the same")
+	}
+	if samePath(a, filepath.Join(root, "missing")) {
+		t.Error("a missing path must not match an existing folder")
+	}
+	if samePath(filepath.Join(root, "missing"), a) {
+		t.Error("a missing path must not match an existing folder")
+	}
+}
+
+// symlinkDotDotLayout builds a pair of spellings that clean to the same
+// string but name different folders. `tmp-link` points at data/real,
+// while `tmp-link` under data/ points at data/other — so
+// <root>/tmp-link/../tmp-link/sub cleans to <root>/tmp-link/sub, but the
+// kernel resolves the `..` from the symlink's target (data/), not from
+// the spelling, and lands in data/other/sub instead of data/real/sub.
+// It returns the stored spelling, the tricky spelling, and a plain
+// spelling of the stored folder.
+func symlinkDotDotLayout(t *testing.T, root string) (stored, tricky, same string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Windows removes `..` before following the symlink, so the
+		// tricky spelling names the stored folder there and the layout
+		// cannot tell the two folders apart.
+		t.Skip("windows resolves .. before following symlinks")
+	}
+	real := filepath.Join(root, "data", "real", "sub")
+	other := filepath.Join(root, "data", "other", "sub")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "data", "other"), filepath.Join(root, "data", "tmp-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "data", "real"), filepath.Join(root, "tmp-link")); err != nil {
+		t.Fatal(err)
+	}
+	// NOTE: the tricky spelling is built by string concatenation, not
+	// filepath.Join — Join Cleans the `..` away, and the `..` is exactly
+	// the spelling this layout is about.
+	return filepath.Join(root, "tmp-link", "sub"),
+		filepath.Join(root, "tmp-link") + "/../tmp-link/sub",
+		real
+}
+
+// A spelling that cleans to the same string can still name a different
+// folder when a symlink sits before the `..`: the kernel resolves `..`
+// from the symlink's target, not from the spelling, so the `link/..`
+// pair does not cancel. samePath must compare filesystem identity, not
+// the cleaned spelling.
+func TestSamePathSymlinkDotDot(t *testing.T) {
+	root := t.TempDir()
+	stored, tricky, same := symlinkDotDotLayout(t, root)
+	if got, want := filepath.Clean(tricky), filepath.Clean(stored); got != want {
+		t.Fatalf("test setup: Clean(tricky) = %q, want %q", got, want)
+	}
+	if samePath(stored, tricky) {
+		t.Error("a symlink/.. spelling that cleans equal must not match a different folder")
+	}
+	if !samePath(stored, same) {
+		t.Error("a different spelling of the same folder must still match")
+	}
+}
+
+// CleanPath keeps the cleaned spelling when it names the same folder,
+// and resolves through symlinks when Clean's lexical `..` rewrite would
+// name a different one.
+func TestCleanPathSymlinkDotDot(t *testing.T) {
+	root := t.TempDir()
+	stored, tricky, same := symlinkDotDotLayout(t, root)
+	if got := CleanPath(stored); got != stored {
+		t.Errorf("CleanPath(stored) = %q, want the spelling kept %q", got, stored)
+	}
+	if got := CleanPath(same + "/"); got != same {
+		t.Errorf("CleanPath(same + /) = %q, want %q", got, same)
+	}
+	got := CleanPath(tricky)
+	if samePath(got, stored) {
+		t.Errorf("CleanPath(tricky) = %q, which names the stored folder, not the requested one", got)
+	}
+	if !samePath(got, tricky) {
+		t.Errorf("CleanPath(tricky) = %q, want the folder the tricky spelling opens", got)
+	}
+	missing := filepath.Join(root, "nope", "..", "gone")
+	if got, want := CleanPath(missing), filepath.Clean(missing); got != want {
+		t.Errorf("CleanPath(missing) = %q, want cleaned fallback %q", got, want)
 	}
 }

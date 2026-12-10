@@ -632,7 +632,7 @@ func (s *server) linkSite(ctx context.Context, _ *mcp.CallToolRequest, in linkSi
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil, siteActionOut{}, errors.New("give the project's folder as an absolute path")
 	}
-	dir = filepath.Clean(dir)
+	dir = config.CleanPath(dir)
 
 	if in.Name == "" && in.Domain == "" {
 		if st, err := s.Daemon.Status(ctx); err == nil {

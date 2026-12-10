@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -764,5 +765,44 @@ func TestClearingAServiceLog(t *testing.T) {
 	}
 	if resp, _ := call(t, "DELETE", srv.URL+"/v1/logs/services/..%2Fconfig.json", "", ""); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("a path must be refused, got %d", resp.StatusCode)
+	}
+}
+
+// A requested path that only cleans to the stored folder's spelling —
+// a symlink followed by `..` — names a different folder, so linking it
+// under the existing site's name must be rejected, not treated as a
+// re-link of the stored folder.
+func TestLinkSiteSymlinkDotDotCollision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows resolves .. before following symlinks")
+	}
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+	root := t.TempDir()
+	real := filepath.Join(root, "data", "real", "sub")
+	other := filepath.Join(root, "data", "other", "sub")
+	for _, dir := range []string{real, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "data", "other"), filepath.Join(root, "data", "tmp-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "data", "real"), filepath.Join(root, "tmp-link")); err != nil {
+		t.Fatal(err)
+	}
+	stored := filepath.Join(root, "tmp-link", "sub")
+	// Built by concatenation: filepath.Join would Clean the `..` away.
+	tricky := filepath.Join(root, "tmp-link") + "/../tmp-link/sub"
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(stored)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(tricky)+`,"name":"app"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a different folder under an existing name must be rejected, got %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("app"); !ok || site.Path != stored {
+		t.Fatalf("existing site must be unchanged: %+v", b.config(t).Sites)
 	}
 }

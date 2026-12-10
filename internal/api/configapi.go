@@ -267,7 +267,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			if info, err := os.Stat(body.Path); err != nil || !info.IsDir() {
 				return invalid("%s is not a directory", body.Path)
 			}
-			site := config.Site{Path: filepath.Clean(body.Path), PHP: body.PHP, Secured: body.Secured}
+			site := config.Site{Path: config.CleanPath(body.Path), PHP: body.PHP, Secured: body.Secured}
 			if body.Domain != "" {
 				if err := cfg.SetDomain(&site, body.Domain); err != nil {
 					return invalid("%s", err)
@@ -535,7 +535,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			return
 		}
 		mutate(w, func(cfg *config.Config) error {
-			path := filepath.Clean(body.Path)
+			path := config.CleanPath(body.Path)
 			if !filepath.IsAbs(path) {
 				return invalid("path must be absolute")
 			}
