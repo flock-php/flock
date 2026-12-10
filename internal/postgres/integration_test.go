@@ -81,6 +81,11 @@ func TestIntegrationInstallRunCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// New databases map case beyond ASCII, like the UTF-8 locales of production servers.
+	if got, err := query(ctx, port, "watchtower_testing", "SELECT lower('CLÉ-1') || ' ' || upper('é') || ' ' || ('É' ILIKE 'é')"); err != nil || len(got) != 1 || got[0] != "clé-1 É true" {
+		t.Fatalf("case mapping: %q, %v", got, err)
+	}
+
 	var pgErr *Error
 	if err := Exec(ctx, port, "watchtower_testing", "SELECT * FROM missing"); err == nil || !errors.As(err, &pgErr) || pgErr.Code != "42P01" {
 		t.Fatalf("want undefined_table error, got %v", err)
