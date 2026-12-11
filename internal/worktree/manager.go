@@ -2,10 +2,12 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,6 +62,54 @@ func NewManager(root string) *Manager {
 // LogPath is where a setup logs.
 func (m *Manager) LogPath(site string) string {
 	return filepath.Join(m.root, "log", LogName(site)+".log")
+}
+
+// RemoveLog removes the log of the worktree served as site, once it is gone: Forget it first, so
+// its setup doesn't write to the log any more. A log that a setup (another worktree's, served under
+// that name now) writes to is kept.
+func (m *Manager) RemoveLog(site string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.removeLog(site)
+}
+
+// RemoveLogsExcept removes the logs of the worktrees not served under one of sites: those left
+// by worktrees that went while Flock didn't forget them (before it removed logs, or while it was
+// stopped). Like RemoveLog, it keeps the logs setups write to.
+func (m *Manager) RemoveLogsExcept(sites map[string]bool) error {
+	entries, err := os.ReadDir(filepath.Join(m.root, "log"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".log")
+		site, isWorktree := strings.CutPrefix(name, LogName(""))
+		if !ok || !isWorktree || e.IsDir() || sites[site] {
+			continue
+		}
+		if err := m.RemoveLog(site); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeLog removes the log of site unless a setup logs to it. The caller holds m.mu: a setup
+// that starts later is added to m.jobs before it creates its log, so it creates it anew.
+func (m *Manager) removeLog(site string) error {
+	for _, j := range m.jobs {
+		if j.Log == LogName(site) {
+			return nil
+		}
+	}
+	if err := os.Remove(m.LogPath(site)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Start runs setup for the worktree at path (served as site) unless it is queued or running

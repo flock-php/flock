@@ -557,7 +557,26 @@ func TestGitWorktreesAreServedUnderTheirSite(t *testing.T) {
 	git("worktree", "add", "-q", "-b", "old", filepath.Join(parked, "acme-old"))
 
 	root, _ := testRoot(t, func(cfg *config.Config) { cfg.Parked = []string{parked} })
+	// Left by worktrees removed before this daemon ran, and by one that is still there.
+	logs := filepath.Join(root, "log")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(logs, "worktree-gone.acme.log"), "[flock] ready\n")
+	writeFile(t, filepath.Join(logs, "worktree-old.acme.log"), "[flock] ready\n")
+	writeFile(t, filepath.Join(logs, "worktree-notes.txt"), "not a log\n")
 	client := startDaemon(t, root)
+	logGone := func(name string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(logs, name)); os.IsNotExist(err) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s is still there", name)
+			}
+		}
+	}
 
 	sites := func() map[string]api.SiteStatus {
 		status, _ := client.Status(context.Background())
@@ -583,6 +602,12 @@ func TestGitWorktreesAreServedUnderTheirSite(t *testing.T) {
 	}
 
 	waitFor("old.acme", true)
+	logGone("worktree-gone.acme.log")
+	for _, kept := range []string{"worktree-old.acme.log", "worktree-notes.txt"} {
+		if _, err := os.Stat(filepath.Join(logs, kept)); err != nil {
+			t.Errorf("%s: %v", kept, err)
+		}
+	}
 
 	// Next to the site, in the parked folder: the worktree, not a site acme-auth.test.
 	path := filepath.Join(parked, "acme-auth")
@@ -643,6 +668,7 @@ func TestGitWorktreesAreServedUnderTheirSite(t *testing.T) {
 			t.Fatal("a worktree removed outside Flock is still recorded")
 		}
 	}
+	logGone("worktree-other.acme.log")
 
 	if _, err := client.RemoveWorktree(context.Background(), path, true); err != nil {
 		t.Fatal(err)
@@ -651,6 +677,7 @@ func TestGitWorktreesAreServedUnderTheirSite(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the worktree's folder is still there: %v", err)
 	}
+	logGone("worktree-feature-auth.acme.log")
 }
 
 func writeFile(t *testing.T, path, content string) {
