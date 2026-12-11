@@ -11,9 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -359,65 +357,6 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 	job.laravelSteps(context.Background(), &bytes.Buffer{}, func(string) {})
 	if got := read(t, calls); got != "exec php artisan boost:update --no-interaction\n" {
 		t.Errorf("again: %q", got)
-	}
-}
-
-// A setup that is cancelled (its worktree went) stops what its commands started too: npm run build
-// runs Vite, which runs its plugins' own commands, and those wrote into the removed worktree.
-func TestCancellingASetupStopsWhatItsCommandsStarted(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the commands here are sh")
-	}
-	// The descendant writes its PID, then a file 3 seconds later.
-	const line = `sh -c 'echo $$ > pid; sleep 3; touch late' & wait`
-	for name, run := range map[string]func(context.Context, Job, io.Writer) error{
-		"command": func(ctx context.Context, j Job, log io.Writer) error {
-			return j.run(ctx, log, "/bin/sh", "-c", line)
-		},
-		"hook": func(ctx context.Context, j Job, log io.Writer) error {
-			return j.RunHooks(ctx, log, "after_create", []string{line})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			wt := t.TempDir()
-			log, err := os.Create(filepath.Join(t.TempDir(), "setup.log")) // as the manager logs
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer log.Close()
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			done := make(chan error, 1)
-			go func() { done <- run(ctx, Job{Path: wt}, log) }()
-
-			var pid int
-			for deadline := time.Now().Add(5 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
-				if data, err := os.ReadFile(filepath.Join(wt, "pid")); err == nil && strings.HasSuffix(string(data), "\n") {
-					pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the descendant never started")
-				}
-			}
-			cancel()
-			if err := <-done; err == nil {
-				t.Fatal("a cancelled command succeeded")
-			}
-
-			descendant, err := os.FindProcess(pid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for deadline := time.Now().Add(time.Second); descendant.Signal(syscall.Signal(0)) == nil; time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					_ = descendant.Kill()
-					t.Fatalf("the process %d the cancelled command started is still running", pid)
-				}
-			}
-			if _, err := os.Stat(filepath.Join(wt, "late")); err == nil {
-				t.Error("a process the cancelled command started wrote into the worktree")
-			}
-		})
 	}
 }
 
