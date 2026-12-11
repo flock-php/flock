@@ -114,7 +114,8 @@ func (d *daemon) sweepingLogs() bool {
 }
 
 // removeWorktreeLog removes the setup log of a worktree that is gone, served as name, unless
-// another worktree is served under that name by now.
+// another worktree is served under that name by now (one whose setup runs keeps it too, see
+// worktree.Manager.RemoveLog).
 func (d *daemon) removeWorktreeLog(name string) {
 	if cfg := d.config(); cfg != nil {
 		if site, ok := cfg.FindSite(name); ok && site.IsWorktree() {
