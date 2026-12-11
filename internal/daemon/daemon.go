@@ -103,6 +103,7 @@ type daemon struct {
 	pendingMu sync.Mutex
 	pendingDB map[string]string
 	gone      map[string]bool // worktrees being forgotten, by path (see syncWorktrees)
+	logsSwept bool            // the logs of worktrees gone before this run are removed (see syncWorktrees)
 
 	// leaves issues certificates for deep subdomains, aliases and unknown names during handshakes.
 	leaves *certs.Leaves

@@ -359,3 +359,56 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 		t.Errorf("again: %q", got)
 	}
 }
+
+// A setup that is cancelled (its worktree went) stops what its commands started too: npm run build
+// runs Vite, which runs its plugins' own commands, and those wrote into the removed worktree.
+func TestCancellingASetupStopsWhatItsCommandsStarted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the commands here are sh")
+	}
+	for name, run := range map[string]func(context.Context, Job, io.Writer) error{
+		"command": func(ctx context.Context, j Job, log io.Writer) error {
+			return j.run(ctx, log, "/bin/sh", "-c", "(sleep 1; touch late) & wait")
+		},
+		"hook": func(ctx context.Context, j Job, log io.Writer) error {
+			return j.RunHooks(ctx, log, "after_create", []string{"(sleep 1; touch late) & wait"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wt := t.TempDir()
+			log, err := os.Create(filepath.Join(t.TempDir(), "setup.log")) // as the manager logs
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if err := run(ctx, Job{Path: wt}, log); err == nil {
+				t.Fatal("a cancelled command succeeded")
+			}
+			time.Sleep(1500 * time.Millisecond)
+			if _, err := os.Stat(filepath.Join(wt, "late")); err == nil {
+				t.Error("a process the cancelled command started kept running and wrote into the worktree")
+			}
+		})
+	}
+}
+
+func TestRemoveLogsExceptKeepsTheServedWorktreesAndOtherLogs(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	for _, name := range []string{"worktree-auth.acme.log", "worktree-gone.acme.log", "web.log", "worktree-notes.txt"} {
+		write(t, filepath.Join(root, "log", name), "log\n")
+	}
+	if err := m.RemoveLogsExcept(map[string]bool{"auth.acme": true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, kept := range map[string]bool{"worktree-auth.acme.log": true, "worktree-gone.acme.log": false, "web.log": true, "worktree-notes.txt": true} {
+		if _, err := os.Stat(filepath.Join(root, "log", name)); (err == nil) != kept {
+			t.Errorf("%s: kept %v, want %v", name, err == nil, kept)
+		}
+	}
+	if err := NewManager(t.TempDir()).RemoveLogsExcept(nil); err != nil {
+		t.Errorf("no log folder yet: %v", err)
+	}
+}

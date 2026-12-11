@@ -66,7 +66,7 @@ When the setup of a worktree fails while no dialog shows it, for example one an 
 ![A worktree in Settings → Sites](screenshot:settings-sites-worktree)
 :::
 
-The log of each setup is in `flock logs worktree-<branch>.<site>`.
+The log of each setup is in `flock logs worktree-<branch>.<site>`. It goes with the worktree, however it's removed, and a setup that still runs then is stopped, with what its commands started.
 
 ## Databases
 

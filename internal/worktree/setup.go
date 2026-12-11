@@ -391,6 +391,7 @@ func (j Job) RunHooks(ctx context.Context, log io.Writer, name string, commands 
 		}
 		fmt.Fprintf(log, "$ %s\n", command)
 		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		stopsTree(cmd)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = j.Path, log, log
 		cmd.Env = append(j.env(),
 			"FLOCK_WORKTREE_PATH="+j.Path, "FLOCK_WORKTREE_BRANCH="+j.Branch, "FLOCK_WORKTREE_DOMAIN="+j.Domain,
@@ -429,6 +430,7 @@ func (j Job) lookPath(tool string) (string, error) {
 func (j Job) run(ctx context.Context, log io.Writer, name string, args ...string) error {
 	fmt.Fprintf(log, "$ %s %s\n", filepath.Base(name), strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
+	stopsTree(cmd)
 	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.Env = j.Path, log, log, j.env()
 	return cmd.Run()
 }

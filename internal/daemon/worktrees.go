@@ -40,6 +40,7 @@ func (d *daemon) syncWorktrees(cfg *config.Config) {
 		return
 	}
 	current := map[string]bool{}
+	served := map[string]bool{}       // the worktrees' site names
 	created := map[string]time.Time{} // when git created each worktree, by path
 	scanned := map[string]bool{}      // parents whose worktrees are in created
 	for _, site := range cfg.AllSites() {
@@ -47,6 +48,7 @@ func (d *daemon) syncWorktrees(cfg *config.Config) {
 			continue
 		}
 		current[filepath.Clean(site.Path)] = true
+		served[site.Name] = true
 		if d.worktrees.Get(site.Path) != nil {
 			continue // set up (or failed) since the daemon started, or running
 		}
@@ -79,8 +81,11 @@ func (d *daemon) syncWorktrees(cfg *config.Config) {
 	}
 
 	for _, p := range d.worktrees.Paths() {
-		if !current[p] {
-			go d.worktrees.Forget(p)
+		if current[p] {
+			continue
+		}
+		if _, known := cfg.WorktreeEntry(p); !known {
+			go d.worktrees.Forget(p) // one that is recorded is forgotten by forgetGone
 		}
 	}
 	for _, e := range cfg.Worktrees {
@@ -88,6 +93,35 @@ func (d *daemon) syncWorktrees(cfg *config.Config) {
 			go d.forgetGone(cfg, e)
 		}
 	}
+
+	if d.sweepingLogs() {
+		// Left by worktrees that went before Flock removed their logs, or while it was stopped.
+		for _, e := range cfg.Worktrees {
+			served[e.Slug+"."+e.Site] = true // forgetGone removes those of the gone ones
+		}
+		go func() { _ = d.worktrees.RemoveLogsExcept(served) }() // what's left is tried at the next start
+	}
+}
+
+// sweepingLogs reports whether the worktrees' logs are yet to be swept, once per daemon run, and
+// marks them swept.
+func (d *daemon) sweepingLogs() bool {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	swept := d.logsSwept
+	d.logsSwept = true
+	return !swept
+}
+
+// removeWorktreeLog removes the setup log of a worktree that is gone, served as name, unless
+// another worktree is served under that name by now.
+func (d *daemon) removeWorktreeLog(name string) {
+	if cfg := d.config(); cfg != nil {
+		if site, ok := cfg.FindSite(name); ok && site.IsWorktree() {
+			return
+		}
+	}
+	_ = d.worktrees.RemoveLog(name) // a log that can't be removed is swept at the next start
 }
 
 // forgetting marks the worktree at path as being forgotten, and reports whether it wasn't already:
@@ -114,6 +148,8 @@ func (d *daemon) forgetGone(cfg *config.Config, e config.WorktreeEntry) {
 		delete(d.gone, filepath.Clean(e.Path))
 		d.pendingMu.Unlock()
 	}()
+	// Its setup stops first: it may be making the database, and it writes to the log.
+	d.worktrees.Forget(e.Path)
 	if e.Database != "" {
 		job := worktree.Job{Path: e.Path, Database: worktree.Database{Engine: e.Engine, Name: e.Database, Service: e.Service}, Services: d.dbServices(cfg)}
 		if err := job.DropDatabase(context.Background(), io.Discard); err != nil {
@@ -121,10 +157,13 @@ func (d *daemon) forgetGone(cfg *config.Config, e config.WorktreeEntry) {
 			return
 		}
 	}
-	_ = d.Mutate(func(c *config.Config) error {
+	err := d.Mutate(func(c *config.Config) error {
 		c.RemoveWorktreeEntry(e.Path)
 		return nil
 	})
+	if err == nil {
+		d.removeWorktreeLog(e.Slug + "." + e.Site)
+	}
 }
 
 // worktreeJob describes the setup (or removal) of the worktree at path of the site parentName,
@@ -445,6 +484,9 @@ func (d *daemon) RemoveWorktree(ctx context.Context, path string, force bool) (s
 		c.RemoveWorktreeEntry(site.Path)
 		return nil
 	})
+	if err == nil {
+		d.removeWorktreeLog(site.Name)
+	}
 	return log.String(), err
 }
 
