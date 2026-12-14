@@ -65,6 +65,7 @@ flock link shop --php 8.4 --secure
 | `--php <version>` | Use this PHP version for the site |
 | `--secure` | Serve it over HTTPS right away |
 | `--domain <domain>` | Serve it as this domain instead of `<name>.test` |
+| `--worktrees=false` | Don't serve or set up the site's [git worktrees](worktrees.md#turning-worktrees-off-for-a-site) (`--worktrees=true` turns them on again) |
 
 A name is a single label, so `shop.app` would become `shop-app.test`. To serve a site as a domain with more labels, use `--domain`. The site is then named after the domain:
 

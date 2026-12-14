@@ -172,6 +172,9 @@ type SiteStatus struct {
 	// Branch is the worktree's branch ("" when HEAD is detached).
 	Parent string `json:"parent,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// Worktrees is whether Flock serves and sets up the site's git worktrees (see
+	// config.Site.NoWorktrees). Of a worktree, it is its site's.
+	Worktrees bool `json:"worktrees"`
 	// Worktree is the setup of a worktree Flock set up (nil for others).
 	Worktree *WorktreeStatus `json:"worktree,omitempty"`
 	URL      string          `json:"url,omitempty"`

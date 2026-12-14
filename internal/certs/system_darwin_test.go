@@ -76,7 +76,7 @@ func TestMergeRootsAddsExplicitlyTrustedKeychainCertsOnly(t *testing.T) {
 
 	base := append(append([]byte("Apple's bundle\n"), apple...), distrusted...)
 	keychains := bytes.Join([][]byte{corp, flock, empty, wifi, host, untouched, userDenied, apple}, nil)
-	got := string(mergeRoots(base, keychains, decisions))
+	got := string(mergeRoots([][]byte{base}, keychains, decisions))
 
 	for name, cert := range map[string][]byte{"apple": apple, "corp": corp, "flock": flock, "empty": empty} {
 		if strings.Count(got, string(cert)) != 1 {
@@ -93,10 +93,105 @@ func TestMergeRootsAddsExplicitlyTrustedKeychainCertsOnly(t *testing.T) {
 	}
 }
 
+func TestMergeRootsTakesShippedRootsFromEverySource(t *testing.T) {
+	inBoth, _ := testCert(t, "In the file and the system roots keychain")
+	keychainOnly, _ := testCert(t, "In the system roots keychain only")
+	distrusted, distrustedSHA := testCert(t, "Distrusted, in the system roots keychain only")
+
+	decisions := trustDecisions(trustPlist(map[string]string{distrustedSHA: sslDeny}))
+	systemRoots := bytes.Join([][]byte{inBoth, keychainOnly, distrusted}, nil)
+	got := string(mergeRoots([][]byte{inBoth, systemRoots}, nil, decisions))
+
+	for name, cert := range map[string][]byte{"inBoth": inBoth, "keychainOnly": keychainOnly} {
+		if strings.Count(got, string(cert)) != 1 {
+			t.Errorf("%s: want once in the bundle", name)
+		}
+	}
+	if strings.Contains(got, string(distrusted)) {
+		t.Error("a distrusted root must not be in the bundle")
+	}
+}
+
+func TestMergeRootsWithoutTrustSettingsKeepsShippedRoots(t *testing.T) {
+	file, _ := testCert(t, "In the file")
+	keychainOnly, _ := testCert(t, "In the system roots keychain only")
+	untouched, _ := testCert(t, "In the user's keychain, no trust settings")
+
+	got := string(mergeRoots([][]byte{file, keychainOnly}, untouched, trustDecisions()))
+
+	if got != string(file)+string(keychainOnly) {
+		t.Errorf("want the shipped roots alone, got %q", got)
+	}
+}
+
 func TestSystemRootsIncludesAppleRoots(t *testing.T) {
-	roots := SystemRoots()
+	roots, err := SystemRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(roots) || bytes.Count(roots, []byte("BEGIN CERTIFICATE")) < 50 {
 		t.Fatalf("expected Apple's roots, got %d bytes", len(roots))
+	}
+}
+
+func TestSystemRootsIncludesTheSystemRootsKeychain(t *testing.T) {
+	keychain := findCertificates(systemRootsKeychain)
+	if len(keychain) == 0 {
+		t.Skip("the system roots keychain can't be read here")
+	}
+	admin, _ := exportTrustSettings("-d")
+	user, _ := exportTrustSettings()
+	decisions := trustDecisions(admin, user)
+
+	inBundle := map[string]bool{}
+	roots, err := SystemRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rest := roots; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		inBundle[string(block.Bytes)] = true
+	}
+
+	for rest := keychain; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		sum := sha1.Sum(block.Bytes)
+		if decisions[strings.ToUpper(hex.EncodeToString(sum[:]))] == trustDenied || inBundle[string(block.Bytes)] {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			t.Errorf("a system root is missing from the bundle (%v)", err)
+			continue
+		}
+		t.Errorf("system root %q is missing from the bundle", cert.Subject.CommonName)
+	}
+}
+
+func TestExportTrustSettingsOfADomainWithoutThemIsNotAnError(t *testing.T) {
+	for name, domain := range map[string][]string{"user": nil, "admin": {"-d"}} {
+		if _, err := exportTrustSettings(domain...); err != nil {
+			t.Errorf("%s: want its trust settings or none, got %v", name, err)
+		}
+	}
+}
+
+func TestSystemRootsReportsTrustSettingsThatCannotBeRead(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir()+"/missing")
+
+	roots, err := SystemRoots()
+
+	if err == nil {
+		t.Fatal("want an error when the trust settings can't be exported")
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(roots) {
+		t.Error("want the shipped roots beside the error")
 	}
 }

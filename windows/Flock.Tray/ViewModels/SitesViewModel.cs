@@ -366,6 +366,7 @@ public sealed partial class SiteRowViewModel : ObservableObject
                || !ShareEqual(previous.Share, current.Share)
                || previous.Parent != current.Parent
                || previous.Branch != current.Branch
+               || previous.Worktrees != current.Worktrees
                || !WorktreeEqual(previous.Worktree, current.Worktree)
                || previous.Type != current.Type
                || !DevServerEqual(previous.DevServer, current.DevServer);

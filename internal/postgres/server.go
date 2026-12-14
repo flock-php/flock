@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,13 +24,36 @@ func InitDB(binDir, dataDir string) error {
 		return err
 	}
 
-	cmd := exec.Command(filepath.Join(binDir, exe("initdb")),
-		"-D", dataDir, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--locale=C")
+	initdb := filepath.Join(binDir, exe("initdb"))
+	version := exec.Command(initdb, "--version")
+	hideWindow(version)
+	out, err := version.Output()
+	if err != nil {
+		return fmt.Errorf("initdb --version: %w", err)
+	}
+
+	args := append([]string{"-D", dataDir, "-U", "postgres", "--auth=trust", "-E", "UTF8"}, localeArgs(string(out))...)
+	cmd := exec.Command(initdb, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("initdb: %w\n%s", err, out)
 	}
 
 	return nil
+}
+
+var initdbVersion = regexp.MustCompile(`\(PostgreSQL\) (\d+)`)
+
+// localeArgs are initdb's locale options for the version it reports ("initdb (PostgreSQL) 18.6").
+// The builds have no ICU, and the libc locales differ by platform. 17 and later use the builtin
+// provider's C.UTF-8, which sorts like C but maps case beyond ASCII (lower('É') is 'é'), like the
+// UTF-8 locales of production servers. Older versions have only C.
+func localeArgs(version string) []string {
+	if m := initdbVersion.FindStringSubmatch(version); m != nil {
+		if major, _ := strconv.Atoi(m[1]); major >= 17 {
+			return []string{"--locale=C", "--locale-provider=builtin", "--builtin-locale=C.UTF-8"}
+		}
+	}
+	return []string{"--locale=C"}
 }
 
 // Spec runs postgres on 127.0.0.1:port. On unix the socket goes to runDir/.s.PGSQL.<port>;

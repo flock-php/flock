@@ -1206,6 +1206,9 @@ pub struct SiteStatus {
     /// the worktree's branch ("" when HEAD is detached).
     pub parent: String,
     pub branch: String,
+    /// Whether Flock serves and sets up the site's git worktrees (None from an older daemon, which
+    /// always does): see serves_worktrees.
+    pub worktrees: Option<bool>,
     /// The setup of a worktree Flock set up (None for others).
     pub worktree: Option<WorktreeStatus>,
     pub url: Option<String>,
@@ -1267,6 +1270,11 @@ impl SiteStatus {
 
     pub fn is_worktree(&self) -> bool {
         !self.parent.is_empty()
+    }
+
+    /// Whether Flock serves and sets up the site's git worktrees: it does unless turned off.
+    pub fn serves_worktrees(&self) -> bool {
+        self.worktrees != Some(false)
     }
 
     /// What a worktree is listed as: its branch, or the name it is served under ("feature-auth" of
@@ -1641,6 +1649,9 @@ pub struct SiteChange {
     pub reverb: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// Whether Flock serves and sets up the site's git worktrees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees: Option<bool>,
 }
 
 /// GET /v1/sites/{name}/extensions (phpext.Report).
@@ -1894,6 +1905,18 @@ mod tests {
         assert_eq!(serde_json::to_value(on).unwrap(), serde_json::json!({ "reverb": true }));
         let off = SiteChange { reverb: Some(false), ..Default::default() };
         assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({ "reverb": false }));
+    }
+
+    #[test]
+    fn a_site_serves_its_worktrees_unless_turned_off() {
+        let sites: Vec<SiteStatus> =
+            serde_json::from_str(r#"[{"name":"acme","worktrees":true},{"name":"muted","worktrees":false},{"name":"older"}]"#).unwrap();
+        assert!(sites[0].serves_worktrees() && !sites[1].serves_worktrees());
+        // An older daemon doesn't say, and serves them.
+        assert!(sites[2].serves_worktrees());
+
+        let off = SiteChange { worktrees: Some(false), ..Default::default() };
+        assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({ "worktrees": false }));
     }
 
     #[test]

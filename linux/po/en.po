@@ -512,14 +512,14 @@ msgstr "Restart Daemon"
 msgid "general.restarting"
 msgstr "Restarting…"
 
-msgid "general.shows_the_flock_icon_in"
-msgstr "Shows the Flock icon in the tray when you log in. The daemon itself always starts with your computer."
-
 msgid "general.sites_in_path_are_no"
 msgstr "The sites in {path} are no longer served. The folder and its projects are not touched."
 
 msgid "general.software_updater"
 msgstr "Software Updater"
+
+msgid "general.start_at_login_description"
+msgstr "Starts Flock and shows its icon in the tray when you log in."
 
 msgid "general.startup"
 msgstr "Startup"
@@ -1230,6 +1230,9 @@ msgstr "Back"
 msgid "setup.background"
 msgstr "Runs in the background"
 
+msgid "setup.background_until_quit"
+msgstr "The Flock daemon serves your sites and services from when you open Flock until you quit it."
+
 msgid "setup.check_again_title_case"
 msgstr "Check Again"
 
@@ -1247,9 +1250,6 @@ msgstr "{error}Try again in Settings → {pane}."
 
 msgid "setup.failed"
 msgstr "Something went wrong. The output below says what; you can try again."
-
-msgid "setup.flock_daemon_serves_your_sites_and"
-msgstr "The Flock daemon serves your sites and services, and starts with your computer."
 
 msgid "setup.flock_makes_them_the_default"
 msgid_plural "setup.flock_makes_them_the_default"
@@ -2207,6 +2207,10 @@ msgstr "Start from"
 msgid "worktrees.new_title"
 msgstr "New Worktree of {site}"
 
+#. {site}: the site. Shown while Serve worktrees is off
+msgid "worktrees.not_served"
+msgstr "Flock doesn't serve or set up the git worktrees of {site}."
+
 msgid "worktrees.own_database"
 msgstr "own database"
 
@@ -2237,6 +2241,10 @@ msgstr "Run Setup Again"
 #. Instead of the error, when there is none
 msgid "worktrees.see_log"
 msgstr "see its log"
+
+#. A switch: Flock serves and sets up the site's git worktrees
+msgid "worktrees.serve"
+msgstr "Serve worktrees"
 
 msgid "worktrees.set_up_action"
 msgstr "Set Up"

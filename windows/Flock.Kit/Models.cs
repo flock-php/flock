@@ -362,6 +362,8 @@ public sealed class Status
         public string Branch { get; init; } = "";
         /// <summary>A worktree's setup; null until Flock sets it up.</summary>
         public WorktreeSetup? Worktree { get; init; }
+        /// <summary>Whether Flock serves and sets up the site's git worktrees (an older daemon doesn't say, and does).</summary>
+        public bool Worktrees { get; init; } = true;
 
         [JsonIgnore]
         public bool IsWorktree => Parent is { Length: > 0 };

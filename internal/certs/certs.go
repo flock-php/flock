@@ -212,7 +212,8 @@ func (ca *CA) leafIsCurrent(path, domain string) bool {
 
 // WriteBundle writes system (PEM roots, see SystemRoots) followed by the Flock root to path,
 // leaving the file alone when it is already current. PHP and Node use it so they trust both
-// public sites and other local .test sites.
+// public sites and other local .test sites. They read it at any moment, so the file is replaced
+// in one step: it is whole or it is not there.
 func (ca *CA) WriteBundle(path string, system []byte) error {
 	root, err := os.ReadFile(ca.CertPath())
 	if err != nil {
@@ -228,7 +229,33 @@ func (ca *CA) WriteBundle(path string, system []byte) error {
 	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, out) {
 		return nil
 	}
-	return os.WriteFile(path, out, 0o644)
+	return replaceFile(path, out, 0o644)
+}
+
+// replaceFile writes data to a temporary file beside path and renames it to path, so that a
+// write that fails leaves path as it was.
+func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		return err
+	}
+	if err = tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func readCert(path string) (*x509.Certificate, error) {

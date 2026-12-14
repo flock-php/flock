@@ -21,3 +21,9 @@ func RunHelper(string, string) error {
 
 // Configured is always false outside Windows.
 func (Status) Configured(string, string) bool { return false }
+
+// StartHelper does nothing outside Windows: there is no helper.
+func StartHelper() error { return nil }
+
+// StopHelper does nothing outside Windows: there is no helper.
+func StopHelper() error { return nil }

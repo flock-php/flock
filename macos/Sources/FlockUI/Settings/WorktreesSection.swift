@@ -2,6 +2,7 @@ import FlockKit
 import SwiftUI
 
 /// A site's git worktrees in its details: each opens its own details, and New Worktree… creates one.
+/// Serve worktrees turns serving and setting them up off for the site.
 struct SiteWorktreesSection: View {
     @Environment(AppModel.self) private var model
     let site: Status.Site
@@ -13,27 +14,40 @@ struct SiteWorktreesSection: View {
     private let requestState = State<NewWorktree?>(initialValue: nil)
 
     var body: some View {
+        let store = model.settings
         VStack(alignment: .leading, spacing: 10) {
             Text("worktrees.worktrees").font(.subheadline.weight(.semibold))
-            ForEach(worktrees) { worktree in
-                Button { select(worktree) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
-                        Text(worktree.worktreeLabel)
-                        Text(worktree.domain).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        WorktreeState(worktree: worktree)
+            Toggle("worktrees.serve", isOn: Binding(
+                get: { site.servesWorktrees },
+                set: { on in Task { await store.perform { _ = try await $0.updateSite(site.name, SiteChange(worktrees: on)) } } }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            if site.servesWorktrees {
+                ForEach(worktrees) { worktree in
+                    Button { select(worktree) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
+                            Text(worktree.worktreeLabel)
+                            Text(worktree.domain).foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            WorktreeState(worktree: worktree)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .help("worktrees.show \(worktree.worktreeLabel)")
                 }
-                .buttonStyle(.plain)
-                .font(.callout)
-                .help("worktrees.show \(worktree.worktreeLabel)")
-            }
-            HStack(spacing: 8) {
-                Button("worktrees.new") { creatingState.wrappedValue = true }
-                Text(worktrees.isEmpty ? String(localized: "worktrees.work_on_another_branch_at \(site.domain)") : "")
+                HStack(spacing: 8) {
+                    Button("worktrees.new") { creatingState.wrappedValue = true }
+                    Text(worktrees.isEmpty ? String(localized: "worktrees.work_on_another_branch_at \(site.domain)") : "")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("worktrees.not_served \(site.name)")
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .sheet(isPresented: creatingState.projectedValue, onDismiss: { requestState.wrappedValue = nil }) {

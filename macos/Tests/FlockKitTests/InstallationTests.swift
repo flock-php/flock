@@ -28,6 +28,8 @@ import Testing
         #expect(setUp.isSetUp && !setUp.needsSetup)
         // The CLI alone isn't enough: without the LaunchAgent nothing starts the daemon.
         #expect(Installation(bundledFlock: bundled, installedFlock: installed, launchAgent: missing).needsSetup)
+        // An agent from Flock 1.3 or earlier counts until the update's `flock install` moves it.
+        #expect(Installation(bundledFlock: bundled, installedFlock: installed, launchAgent: missing, legacyLaunchAgent: agent).isSetUp)
     }
 
     @Test func updatesOnlyWhatThisAppInstalled() throws {

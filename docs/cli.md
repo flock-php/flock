@@ -31,7 +31,7 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | `flock app create <name> [--template <template>] [--php 8.4] [--db-service <service>] [--secure]` | Create a project from a template in a new subdirectory and link it as `<name>.test` |
 | `flock park [dir]` | Serve every subdirectory of `dir` as `<subdir>.test` |
 | `flock unpark [dir]` | Stop serving a parked directory (alias: `forget`) |
-| `flock link [name] [--php 8.4] [--secure] [--domain <domain>]` | Serve the current directory as `<name>.test`, or as `--domain` |
+| `flock link [name] [--php 8.4] [--secure] [--domain <domain>] [--worktrees=false]` | Serve the current directory as `<name>.test`, or as `--domain`; `--worktrees=false` [turns its worktrees off](worktrees.md#turning-worktrees-off-for-a-site) |
 | `flock unlink [name]` | Remove a linked site |
 | `flock sites` | List linked and parked sites, and proxies |
 | `flock type <php\|node\|rust\|go> [site]` | Serve a site as a PHP site, or as a Node.js, Rust or Go app, whose dev server Flock runs |

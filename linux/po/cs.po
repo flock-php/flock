@@ -499,14 +499,14 @@ msgstr "Restartovat démona"
 msgid "general.restarting"
 msgstr "Restartuje se…"
 
-msgid "general.shows_the_flock_icon_in"
-msgstr "Po přihlášení zobrazí ikonu Flocku v oznamovací oblasti. Samotný démon se spouští vždy spolu s počítačem."
-
 msgid "general.sites_in_path_are_no"
 msgstr "Weby ve složce {path} se přestanou obsluhovat. Složka ani její projekty se nezmění."
 
 msgid "general.software_updater"
 msgstr "Aktualizace softwaru"
+
+msgid "general.start_at_login_description"
+msgstr "Po přihlášení spustí Flock a zobrazí jeho ikonu v oznamovací oblasti."
 
 msgid "general.startup"
 msgstr "Spouštění"
@@ -1180,6 +1180,9 @@ msgstr "Zpět"
 msgid "setup.background"
 msgstr "Běží na pozadí"
 
+msgid "setup.background_until_quit"
+msgstr "Démon Flocku obsluhuje vaše weby a služby od otevření Flocku, dokud ho neukončíte."
+
 msgid "setup.check_again_title_case"
 msgstr "Zkontrolovat znovu"
 
@@ -1197,9 +1200,6 @@ msgstr "{error}Zkuste to znovu v Nastavení → {pane}."
 
 msgid "setup.failed"
 msgstr "Něco se pokazilo. Co přesně, uvádí výstup níže; můžete to zkusit znovu."
-
-msgid "setup.flock_daemon_serves_your_sites_and"
-msgstr "Démon Flocku obsluhuje vaše weby a služby a spouští se spolu s počítačem."
 
 msgid "setup.flock_makes_them_the_default"
 msgid_plural "setup.flock_makes_them_the_default"
@@ -2080,6 +2080,9 @@ msgstr "Vycházet z"
 msgid "worktrees.new_title"
 msgstr "Nový worktree webu {site}"
 
+msgid "worktrees.not_served"
+msgstr "Flock git worktrees webu {site} neobsluhuje ani nepřipravuje."
+
 msgid "worktrees.own_database"
 msgstr "vlastní databáze"
 
@@ -2106,6 +2109,9 @@ msgstr "Znovu spustit přípravu"
 
 msgid "worktrees.see_log"
 msgstr "viz jeho log"
+
+msgid "worktrees.serve"
+msgstr "Obsluhovat worktrees"
 
 msgid "worktrees.set_up_action"
 msgstr "Připravit"

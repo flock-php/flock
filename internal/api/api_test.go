@@ -379,6 +379,50 @@ func TestSiteAndParkedEndpoints(t *testing.T) {
 	}
 }
 
+func TestRelinkPreservesNoWorktreesWhenPathChanges(t *testing.T) {
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+	first, second := t.TempDir(), t.TempDir()
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "PATCH", srv.URL+"/v1/sites/app", "", `{"worktrees":false}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(second)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("relink: %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("app"); !ok || site.Path != second || !site.NoWorktrees {
+		t.Fatalf("relinked site lost setting: %+v", site)
+	}
+}
+
+func TestPatchTurnsASitesWorktreesOffAndOn(t *testing.T) {
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(t.TempDir())+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	// Each change, and whether the site's worktrees are off after it: another setting keeps it.
+	for _, step := range []struct {
+		body string
+		off  bool
+	}{
+		{`{"worktrees":false}`, true},
+		{`{"secured":true}`, true},
+		{`{"worktrees":true}`, false},
+	} {
+		if resp, body := call(t, "PATCH", srv.URL+"/v1/sites/app", "", step.body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("patch %s: %d %s", step.body, resp.StatusCode, body)
+		}
+		if site, _ := b.config(t).FindSite("app"); site.NoWorktrees != step.off {
+			t.Errorf("after %s: NoWorktrees = %v, want %v", step.body, site.NoWorktrees, step.off)
+		}
+	}
+}
+
 func TestServiceStartStopAndPorts(t *testing.T) {
 	b := &fakeBackend{root: t.TempDir()}
 	srv := serve(t, b, "")

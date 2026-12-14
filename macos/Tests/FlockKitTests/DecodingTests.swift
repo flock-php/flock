@@ -231,6 +231,22 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     #expect(!legacy.supportsFrankenPHP && shop.supportsFrankenPHP)
 }
 
+@Test func decodesWhetherASitesWorktreesAreServed() throws {
+    let status = try decode(Status.self, """
+    {"version":"dev","pid":1,"started_at":"2026-10-13T14:10:01Z",
+     "sites":[{"name":"acme","domain":"acme.test","path":"/code/acme","php":"8.4","worktrees":true},
+              {"name":"muted","domain":"muted.test","path":"/code/muted","php":"8.4","worktrees":false},
+              {"name":"legacy","domain":"legacy.test","path":"/code/legacy","php":"8.1"}]}
+    """)
+
+    #expect(status.sites[0].servesWorktrees && !status.sites[1].servesWorktrees)
+    // A daemon from before the setting serves them.
+    #expect(status.sites[2].servesWorktrees)
+
+    let off = String(decoding: try JSONEncoder().encode(SiteChange(worktrees: false)), as: UTF8.self)
+    #expect(off == #"{"worktrees":false}"#)
+}
+
 @Test func decodesASitesReverb() throws {
     let status = try decode(Status.self, """
     {"version":"dev","pid":1,"started_at":"2026-10-13T14:10:01Z",

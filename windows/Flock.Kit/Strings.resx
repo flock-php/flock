@@ -635,9 +635,6 @@ Quit the app anyway? Flock keeps running.</value>
     <data name="General_OpenAtSignIn" xml:space="preserve">
         <value>Open Flock at sign-in</value>
     </data>
-    <data name="General_OpenAtSignInDescription" xml:space="preserve">
-        <value>Shows the Flock icon in the notification area when you sign in. The daemon itself always starts at sign-in.</value>
-    </data>
     <data name="General_Pid" xml:space="preserve">
         <value>pid {0}</value>
         <comment>{0}: the process id</comment>
@@ -681,6 +678,9 @@ Quit the app anyway? Flock keeps running.</value>
     </data>
     <data name="General_Restarting" xml:space="preserve">
         <value>Restarting…</value>
+    </data>
+    <data name="General_StartAtSignInDescription" xml:space="preserve">
+        <value>Starts Flock and shows its icon in the notification area when you sign in.</value>
     </data>
     <data name="General_Startup" xml:space="preserve">
         <value>Startup</value>
@@ -1579,8 +1579,8 @@ Quit the app anyway? Flock keeps running.</value>
     <data name="Setup_Background" xml:space="preserve">
         <value>Runs in the background</value>
     </data>
-    <data name="Setup_BackgroundDescription" xml:space="preserve">
-        <value>The Flock daemon serves your sites and services, and starts whenever you sign in.</value>
+    <data name="Setup_BackgroundUntilQuit" xml:space="preserve">
+        <value>The Flock daemon serves your sites and services from when you open Flock until you quit it.</value>
     </data>
     <data name="Setup_BothInstalled" xml:space="preserve">
         <value>{0} and {1} are installed</value>
@@ -2731,6 +2731,10 @@ You can run `flock install` in a terminal, or reinstall Flock.</value>
     <data name="Worktrees_None" xml:space="preserve">
         <value>None</value>
     </data>
+    <data name="Worktrees_NotServed" xml:space="preserve">
+        <value>Flock doesn't serve or set up the git worktrees of {0}.</value>
+        <comment>{0}: the site. Shown while Serve worktrees is off</comment>
+    </data>
     <data name="Worktrees_NotSetUp" xml:space="preserve">
         <value>Flock serves this worktree, but hasn't set it up: its dependencies, .env and database are as they were.</value>
     </data>
@@ -2773,6 +2777,10 @@ You can run `flock install` in a terminal, or reinstall Flock.</value>
     <data name="Worktrees_SeeLog" xml:space="preserve">
         <value>see its log</value>
         <comment>Instead of the error, when there is none</comment>
+    </data>
+    <data name="Worktrees_Serve" xml:space="preserve">
+        <value>Serve worktrees</value>
+        <comment>A switch: Flock serves and sets up the site's git worktrees</comment>
     </data>
     <data name="Worktrees_SetUpAction" xml:space="preserve">
         <value>Set Up</value>

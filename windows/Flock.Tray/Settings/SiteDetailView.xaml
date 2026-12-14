@@ -182,8 +182,11 @@
             <!-- Last, so screenshots and the docs find it at the end of the details. -->
             <StackPanel Style="{StaticResource DetailSectionStyle}">
                 <TextBlock Text="{l:Loc Key=Worktrees_Worktrees}" Style="{StaticResource DetailHeadingStyle}" />
+                <settings:DetailField Label="{l:Loc Key=Worktrees_Serve}">
+                    <ToggleSwitch IsOn="{Binding ServesWorktrees, Mode=TwoWay}" MinWidth="0" AutomationProperties.Name="{l:Loc Key=Worktrees_Serve}" />
+                </settings:DetailField>
                 <ItemsControl ItemsSource="{Binding Worktrees}"
-                              Visibility="{Binding HasNoWorktrees, Converter={StaticResource InverseBooleanVisibilityConverter}}">
+                              Visibility="{Binding ShowsWorktrees, Converter={StaticResource BooleanVisibilityConverter}}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Spacing="8" />
@@ -219,8 +222,9 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <TextBlock Text="{Binding WorktreesNote}" Style="{StaticResource DetailNoteStyle}"
-                           Visibility="{Binding HasNoWorktrees, Converter={StaticResource BooleanVisibilityConverter}}" />
-                <Button Command="{Binding NewWorktreeCommand}">
+                           Visibility="{Binding ShowsWorktreesNote, Converter={StaticResource BooleanVisibilityConverter}}" />
+                <Button Command="{Binding NewWorktreeCommand}"
+                        Visibility="{Binding CanCreateWorktree, Converter={StaticResource BooleanVisibilityConverter}}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="{StaticResource GlyphAdd}" Style="{StaticResource IconStyle}" VerticalAlignment="Center" />
                         <TextBlock Text="{l:Loc Key=Worktrees_New}" VerticalAlignment="Center" />

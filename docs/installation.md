@@ -13,8 +13,8 @@ Download the installer for your platform from the [download page](https://flockp
 The setup:
 
 - adds Flock's `bin` folder (with the `php`, `composer`, `node` and `npm` shims) to your PATH,
-- registers the **Flock Daemon** scheduled task, which starts at sign-in without a console window,
-- routes `*.test` to Flock's DNS server with a name-resolution policy rule, and installs a small helper service that keeps a `# BEGIN Flock` block in your hosts file as a fallback,
+- registers the **Flock Daemon** scheduled task, which runs Flock in the background without a console window,
+- routes `*.test` to Flock's DNS server with a name-resolution policy rule, and installs a small helper service that keeps a `# BEGIN Flock` block in your hosts file as a fallback while Flock runs,
 - adds Flock's certificate authority to the Trusted Root store.
 
 ## macOS
@@ -23,7 +23,7 @@ The setup:
 
 1. Open `Flock-<version>-macOS.dmg` and drag **Flock** to Applications.
 2. Start Flock. A bird appears in your menu bar and the first-run setup opens.
-3. Optionally keep **Open Flock's menu bar app at login** checked.
+3. Optionally keep **Start Flock at login** checked.
 4. Click **Set Up Flock**. macOS asks for your password twice: once to add the DNS resolver, and once to trust Flock's certificate authority.
 
 The setup adds the shims to your PATH, registers a launchd agent for the daemon, writes `/etc/resolver/test` so `.test` names go to Flock's DNS server, and trusts the certificate authority in your login keychain.
@@ -58,7 +58,7 @@ To set Flock up from the terminal instead, run `flk install`. The package names 
 The setup:
 
 - adds Flock's `bin` folder to your PATH, in `~/.bashrc`, `~/.zshrc` (or `$ZDOTDIR/.zshrc` if `ZDOTDIR` is set to an existing directory), fish's `conf.d` and `~/.config/environment.d` for apps started from the desktop,
-- registers the `flock@<user>` systemd service, which starts with your computer,
+- registers the `flock@<user>` systemd service, which runs Flock in the background,
 - tells systemd-resolved to send `*.test` lookups to Flock's DNS server,
 - adds Flock's certificate authority to the system's trust store, to Firefox through a policy, and to the certificate databases of Chrome and other Chromium browsers.
 
@@ -98,7 +98,9 @@ Stop that program and run `flock restart`.
 
 ## Stopping Flock
 
-Quitting Flock stops it: **Quit Flock** in the panel or in the icon's menu stops your sites, the databases and everything else Flock runs, and frees its ports, for example 80 and 443 for another local environment. Starting Flock again starts them, with the services that were on before. Logging out or shutting down the computer doesn't stop Flock that way: it is on again when you are back.
+Quitting Flock stops it: **Quit Flock** in the panel or in the icon's menu stops your sites, the databases and everything else Flock runs, and frees its ports, for example 80 and 443 for another local environment. Starting Flock again starts them, with the services that were on before.
+
+When you log in, Flock starts if its app opens at login: the option in the first-run setup and in **Settings → General**. Without it, Flock starts when you open the Flock app or run `flock start`.
 
 To stop Flock without quitting it:
 
@@ -110,6 +112,6 @@ Switch off the switch at the top of the Flock panel, and switch it on to start F
 Run `flock stop`, and `flock start` to start Flock again.
 :::
 
-A stopped Flock stays stopped until you start it again or open the Flock app. If the Flock app opens at login, that starts Flock too. Flock's icon shows its state with a dot: none while it runs, orange when something needs attention, grey while it is stopped, and red when it should run and doesn't.
+A stopped Flock stays stopped until you start it again or open the Flock app, also at login when it opens then. Nothing of Flock runs while it is stopped: on Windows, the hosts helper stops too and takes Flock's entries out of the hosts file. Flock's icon shows its state with a dot: none while it runs, orange when something needs attention, grey while it is stopped, and red when it should run and doesn't.
 
 On Linux without Flock's icon in the top bar, closing the window quits the app only, and Flock keeps running.

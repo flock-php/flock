@@ -110,7 +110,8 @@ func newInstallCommand() *cobra.Command {
 			if isStopped(s.root) {
 				cmd.Println("✓ daemon is installed; Flock is stopped — `flock start` starts it")
 			} else {
-				cmd.Println("✓ daemon runs in the background and starts " + serviceStarts)
+				// Not at login by itself: the Flock app starts it then, when it opens at login.
+				cmd.Println("✓ daemon runs in the background until `flock stop`")
 			}
 
 			if skipPrivileged || privilegedFirst {

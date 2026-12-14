@@ -268,6 +268,8 @@ public struct Status: Decodable, Sendable, Equatable {
         public var parent: String?
         /// A worktree's branch; empty when its HEAD is detached.
         public var branch: String
+        /// Whether Flock serves and sets up the site's git worktrees (an older daemon doesn't say, and does).
+        public var servesWorktrees: Bool
         /// How Flock set the worktree up; nil when it hasn't.
         public var worktree: WorktreeSetup?
         /// The site's type, and how it is shown ("Node.js"). A site whose type has a dev server (a
@@ -320,6 +322,7 @@ public struct Status: Decodable, Sendable, Equatable {
             case domains, debugging, server, worker, octaneAvailable, reverbAvailable, reverb, boost, share, parent, branch, worktree
             case type, typeName, devServer
             case frankenPHP = "frankenphp"
+            case servesWorktrees = "worktrees"
         }
 
         public init(from decoder: Decoder) throws {
@@ -359,6 +362,7 @@ public struct Status: Decodable, Sendable, Equatable {
             share = try c.decodeIfPresent(ShareStatus.self, forKey: .share)
             parent = try c.decodeIfPresent(String.self, forKey: .parent).flatMap { $0.isEmpty ? nil : $0 }
             branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
+            servesWorktrees = try c.decodeIfPresent(Bool.self, forKey: .servesWorktrees) ?? true
             worktree = try c.decodeIfPresent(WorktreeSetup.self, forKey: .worktree)
             let type = try c.decodeIfPresent(SiteType.self, forKey: .type) ?? .php
             self.type = type

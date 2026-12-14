@@ -1601,9 +1601,22 @@ impl Inner {
 
     // MARK: worktrees
 
-    /// A site's worktrees and New Worktree….
+    /// A site's worktrees and New Worktree…, and the switch that turns serving them off.
     fn worktrees_group(self: &Rc<Self>, site: &SiteStatus, status: &Status) -> adw::PreferencesGroup {
-        let group = group(tr!("worktrees.worktrees"), &tr!("sites.each_git_worktree_of_site", site = site.name, domain = site.domain));
+        let serves = site.serves_worktrees();
+        let footer = if serves {
+            tr!("sites.each_git_worktree_of_site", site = site.name, domain = site.domain)
+        } else {
+            tr!("worktrees.not_served", site = site.name)
+        };
+        let group = group(tr!("worktrees.worktrees"), &footer);
+        let (this, name) = (self.clone(), site.name.clone());
+        group.add(&switch_row(tr!("worktrees.serve"), "", serves, move |on| {
+            this.change(&name, SiteChange { worktrees: Some(on), ..Default::default() });
+        }));
+        if !serves {
+            return group;
+        }
         let add = gtk::Button::builder().label(tr!("worktrees.new")).css_classes(["flat"]).build();
         let (this, s) = (self.clone(), site.clone());
         add.connect_clicked(move |_| this.new_worktree(&s));

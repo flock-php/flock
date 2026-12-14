@@ -31,13 +31,20 @@ Running and publishing it needs Windows (the Windows App SDK's packaging tools a
 
 | macOS | Windows |
 | --- | --- |
-| launchd agent keeps `flock daemon` running | Scheduled task "Flock Daemon" starts `flockd.exe daemon --watchdog` at sign-in; the watchdog restarts a crashed daemon. `flockd.exe` is `flock.exe` marked as a GUI program, so no console window appears. |
+| launchd agent keeps `flock daemon` running | Scheduled task "Flock Daemon" starts `flockd.exe daemon --watchdog` when `flock start` runs it (the tray app does when it opens); the watchdog restarts a crashed daemon. `flockd.exe` is `flock.exe` marked as a GUI program, so no console window appears. |
 | `/etc/resolver/test` → Flock's DNS server | An **NRPT rule** (`Get-DnsClientNrptRule`, comment "Flock") sends every `*.test` name to Flock's DNS server on 127.0.0.1:53 — port 53 because NRPT rules can't name a port. It answers A records only (sites listen on IPv4 only; an AAAA `::1` answer cost PHP ~2 s per connection). So every subdomain works, up to 4 levels below a site or alias (`a.b.c.d.app.test`). The daemon checks every minute that lookups really arrive (Group Policy, VPN clients or a program on port 53 can get in the way) and reports it in `flock status` / Settings. |
 | — | Fallback: the **hosts helper**, a small Windows service (LocalSystem), copies site domains and their extra domains (`flock domain add tenant1`, `flock domain add app-2.test`) from `%AppData%\Flock\hosts.txt` into a marked block of the hosts file. It only accepts `*.<tld>` names → 127.0.0.1. These names resolve even where the NRPT rule is overridden, and in browsers whose own secure DNS (DoH in "secure" mode) skips NRPT. It is its own program, `flock-helper.exe` (Caddy, linked into `flock.exe`, claims the service dispatcher of any process that runs as a service); it logs failures to `C:\Program Files\Flock\hosts-helper.log`. |
 | PHP-FPM pool per version | 6 `php-cgi.exe` workers per version on 127.0.0.1:19000+ (e.g. 19840–19845 for 8.4); Caddy balances requests to the least busy one. |
 | PHP from the binaries manifest: Flock's own build (`bin/php`, `php-fpm`, shared extensions) | PHP from the binaries manifest: the official windows.php.net build (thread-safe x64) plus Flock's extension pack (apcu, igbinary, imagick, mongodb, pcov, redis, xdebug), verified by SHA-256 |
 | Shell script shims in `bin/` | `php.exe`, `composer.exe`, `node.exe`, … in `%AppData%\Flock\bin` are hard links to `flock.exe`, which acts as `flock exec <tool>` under those names. The folder is prepended to the user PATH. |
 | CA trusted in the System keychain | CA added to the machine's Trusted Root store (`certutil -addstore Root`). PHP gets a bundle of the Windows root store + Flock's CA. |
+
+Flock runs from `flock start` until `flock stop` (Quit Flock), and starts at sign-in only when the
+tray app opens then ("Open Flock at sign-in"), which runs `flock start`. The "Flock Daemon" task has
+no trigger of its own. The hosts helper runs only while Flock does: it starts on demand, not with
+Windows. The daemon starts it, and `flock stop` stops it, which takes Flock's block out of the hosts
+file. Its service lets the user who installed Flock start and stop it (only that, not change it),
+so neither needs administrator rights.
 
 `flock install` asks for administrator rights once (UAC), for the hosts helper, the NRPT rule and the
 CA. It asks again only when the helper's revision changed (`hosts.HelperRevision`, raised with
@@ -127,7 +134,14 @@ its default Git description may not be a version the updater can compare.
 - [ ] Dumps: `dump()` in a route → Dumps window, the file link opens the editor
 - [ ] `flock restart` and the tray's Restart bring the daemon back with a new pid
 - [ ] Ports 80/443 taken (IIS, Skype…) → the warning names the program
-- [ ] Sign out and in → daemon starts; with "Open Flock at sign-in" on, the tray icon too
+- [ ] "Open Flock at sign-in" on: sign out and in → tray icon, daemon and helper run, even after Quit
+      Flock before signing out
+- [ ] "Open Flock at sign-in" off: sign out and in → nothing of Flock runs; open the app (or
+      `flock start`) → daemon and helper run
+- [ ] Quit Flock → no flockd.exe or flock-helper.exe in Task Manager, no `# BEGIN Flock` block in the
+      hosts file; open the app → daemon and helper running, hosts block back
+- [ ] Updating from a Flock with HelperRevision 1 asks for administrator rights once; afterwards
+      Quit and Start don't
 - [ ] `flock uninstall` removes the task, PATH entry, hosts block, helper service, CA and Flock's
       files (binaries, PHP/Node versions, certificates, logs, caches), keeping only `config.json`
       and the services' data (PostgreSQL, MySQL, Redis, ...); `flock uninstall --purge` removes those too

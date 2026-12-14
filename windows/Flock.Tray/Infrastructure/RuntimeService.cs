@@ -203,17 +203,23 @@ public sealed class RuntimeService
     public Task StopAsync() => RunLifecycleAsync("stop", Strings.App_CouldNotStop);
 
     /// <summary>
-    /// Starting the app starts Flock: quitting it stopped the daemon, and so did the switch. An update's
-    /// `flock install` leaves a stopped Flock stopped, so this waits for it.
+    /// Opening the app starts Flock, also at sign-in when it opens then ("Open Flock at sign-in"): the
+    /// daemon doesn't start by itself. An update's `flock install` leaves a stopped Flock stopped, so
+    /// this waits for it.
     /// </summary>
-    public async Task StartIfStoppedAsync()
+    public async Task StartOnLaunchAsync()
     {
         while (IsUpdating)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(500));
         }
-        // Not once the user quits (during the update): the stop that wrote the file is this run's.
-        if (!NeedsSetup && !quitting && File.Exists(FlockPaths.Stopped))
+        if (NeedsSetup || quitting)
+        {
+            return;
+        }
+        await RefreshAsync();
+        // Not once the user quits meanwhile: a start beside the quit's stop would leave Flock running.
+        if (!IsRunning && !quitting)
         {
             await StartAsync();
         }

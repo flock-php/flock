@@ -18,15 +18,15 @@ var bundleFiles = []string{
 
 // SystemRoots returns the OS trust store as PEM, for tools (PHP) that cannot read it themselves:
 // SSL_CERT_FILE when set, as for Go and OpenSSL, otherwise the first bundle that exists.
-func SystemRoots() []byte {
+func SystemRoots() ([]byte, error) {
 	files := bundleFiles
 	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
 		files = []string{f}
 	}
 	for _, f := range files {
 		if data, err := os.ReadFile(f); err == nil && len(data) > 0 {
-			return data
+			return data, nil
 		}
 	}
-	return nil
+	return nil, nil
 }

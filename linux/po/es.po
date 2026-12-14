@@ -492,14 +492,14 @@ msgstr "Reiniciar el demonio"
 msgid "general.restarting"
 msgstr "Reiniciando…"
 
-msgid "general.shows_the_flock_icon_in"
-msgstr "Muestra el icono de Flock en la bandeja al iniciar sesión. El demonio siempre se inicia con el equipo."
-
 msgid "general.sites_in_path_are_no"
 msgstr "Los sitios de {path} dejan de servirse. La carpeta y sus proyectos no se tocan."
 
 msgid "general.software_updater"
 msgstr "Actualizador de software"
+
+msgid "general.start_at_login_description"
+msgstr "Inicia Flock y muestra su icono en la bandeja al iniciar sesión."
 
 msgid "general.startup"
 msgstr "Inicio"
@@ -1172,6 +1172,9 @@ msgstr "Atrás"
 msgid "setup.background"
 msgstr "Se ejecuta en segundo plano"
 
+msgid "setup.background_until_quit"
+msgstr "El demonio de Flock sirve tus sitios y servicios desde que abres Flock hasta que lo cierras."
+
 msgid "setup.check_again_title_case"
 msgstr "Volver a comprobar"
 
@@ -1189,9 +1192,6 @@ msgstr "{error}Vuelve a intentarlo en Configuración → {pane}."
 
 msgid "setup.failed"
 msgstr "Algo salió mal. La salida de abajo indica qué; puedes volver a intentarlo."
-
-msgid "setup.flock_daemon_serves_your_sites_and"
-msgstr "El demonio de Flock sirve tus sitios y servicios, y se inicia con el equipo."
 
 msgid "setup.flock_makes_them_the_default"
 msgid_plural "setup.flock_makes_them_the_default"
@@ -2066,6 +2066,9 @@ msgstr "Partir de"
 msgid "worktrees.new_title"
 msgstr "Nuevo worktree de {site}"
 
+msgid "worktrees.not_served"
+msgstr "Flock no sirve ni prepara los worktrees de git de {site}."
+
 msgid "worktrees.own_database"
 msgstr "base de datos propia"
 
@@ -2092,6 +2095,9 @@ msgstr "Volver a preparar"
 
 msgid "worktrees.see_log"
 msgstr "consulta su registro"
+
+msgid "worktrees.serve"
+msgstr "Servir worktrees"
 
 msgid "worktrees.set_up_action"
 msgstr "Preparar"
