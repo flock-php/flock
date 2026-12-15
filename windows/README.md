@@ -176,9 +176,10 @@ distro with systemd that Flock for Linux supports. These steps are yours:
    anything else on ports 80 and 443, in Windows or the distro).
 4. **The app**: start `FlockTray.exe` with `FLOCK_HOME` set to the distro's Flock folder:
    ```powershell
-   $env:FLOCK_HOME = "\\wsl.localhost\Ubuntu\home\<you>\.local\share\flock"; .\FlockTray.exe
+   $env:FLOCK_HOME = "\\wsl.localhost\Ubuntu\home\<you>\.local\share\flock"; .\FlockTray.exe; Remove-Item Env:FLOCK_HOME
    ```
-   Set it for the app only, as above, not as a user or system variable: a Windows `flock.exe`
+   Set it for the app only, as above (the app keeps it; `Remove-Item` clears it from the
+   PowerShell window again), not as a user or system variable: a Windows `flock.exe`
    follows `FLOCK_HOME` too, and `flock uninstall` there would remove the distro's Flock files
    (with `--purge` its settings and databases as well). The app's uninstaller runs
    `flock uninstall` without the variable when it points into WSL.
@@ -192,7 +193,9 @@ start when the prompt was declined or the window closed with "Not now". It only 
 limited to the distro's TLD, as Flock makes it: one made for another TLD (Flock keeps its CA when
 the TLD changes) can't sign the sites' certificates, and setup says so instead. Where Group Policy
 deploys NRPT rules, Windows ignores the rule setup adds: the app then only asks for the CA, and
-setup says the names aren't sent to it. Both are done by `flock.exe privileged-setup`, the step
+setup says the names aren't sent to it. The rule replaces the one Flock for Windows added: with
+different TLDs on Windows and in the distro, run `flock install` when you go back to Windows'
+own Flock. Both are done by `flock.exe privileged-setup`, the step
 Flock's own setup on Windows runs, without the hosts helper: the app needs the `flock.exe` it
 ships with, or the one an earlier Flock for Windows left in `%AppData%\Flock\bin` (a development
 build without either sets nothing up). Nothing removes them again: the rule goes with

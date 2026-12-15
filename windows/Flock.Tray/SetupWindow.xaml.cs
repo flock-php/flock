@@ -62,6 +62,7 @@ internal sealed partial class SetupWindow : FlockWindow
         {
             model.NeedsSetup = false;
             model.NotifyChanged();
+            _ = model.StartAfterSetupAsync();
         }
     }
 
@@ -156,6 +157,7 @@ internal sealed partial class SetupWindow : FlockWindow
         model.NotifyChanged();
         Render(result.Ok ? Stage.Done : Stage.Failed);
         await model.RefreshAsync();
+        await model.StartAfterSetupAsync();
     }
 
     /// <summary>

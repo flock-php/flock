@@ -175,6 +175,8 @@ public sealed class RuntimeService
         {
             NeedsSetup = needed;
             NotifyChanged();
+            // In the background: a start can take a while, and this runs as the panel opens.
+            _ = StartAfterSetupAsync();
         }
     }
 
@@ -213,8 +215,15 @@ public sealed class RuntimeService
         {
             await Task.Delay(TimeSpan.FromMilliseconds(500));
         }
-        if (NeedsSetup || quitting)
+        if (quitting)
         {
+            return;
+        }
+        if (NeedsSetup)
+        {
+            // A daemon in WSL is installed in its distro: setup here only sets Windows up, so the
+            // start waits for it (or for "Not now") instead of being dropped.
+            startAfterSetup = installation.Backend.IsWsl;
             return;
         }
         await RefreshAsync();
@@ -227,6 +236,23 @@ public sealed class RuntimeService
 
     /// <summary>The user is quitting: nothing starts Flock any more.</summary>
     private bool quitting;
+
+    /// <summary>The start at launch waits for a WSL daemon's setup.</summary>
+    private bool startAfterSetup;
+
+    /// <summary>
+    /// Does the start at launch that waited for setup, once it is done or skipped; nothing when the
+    /// launch didn't start Flock (an app-only relaunch keeps a stopped Flock stopped).
+    /// </summary>
+    public Task StartAfterSetupAsync()
+    {
+        if (!startAfterSetup || NeedsSetup)
+        {
+            return Task.CompletedTask;
+        }
+        startAfterSetup = false;
+        return StartOnLaunchAsync();
+    }
 
     /// <summary>
     /// Stops Flock for the user's Quit; the answer is why it could not be stopped, null when it was.
