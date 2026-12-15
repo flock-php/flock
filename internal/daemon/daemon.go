@@ -28,6 +28,7 @@ import (
 	"flock/internal/frankenphp"
 	"flock/internal/golang"
 	"flock/internal/hosts"
+	"flock/internal/jsproject"
 	"flock/internal/mail"
 	"flock/internal/node"
 	"flock/internal/paths"
@@ -466,6 +467,10 @@ func (d *daemon) projectFiles() string {
 	find := config.SitesByName(sites)
 	for _, site := range sites {
 		fmt.Fprintf(&b, "site %s %s reverb=%t\n", site.Name, site.Path, reverb.Installed(site.Path))
+		// Refresh the cached dev command only when lockfile selection switches runtimes.
+		if site.Kind() == config.TypeNode && jsproject.Manager(site.Path) == jsproject.Bun {
+			b.WriteString("runtime=bun\n")
+		}
 		for _, file := range project.Files(site.Path) {
 			if seen[file] {
 				continue

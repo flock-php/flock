@@ -520,6 +520,23 @@ func TestProjectFilesOfAWorktreeFollowsItsSiteSettings(t *testing.T) {
 	}
 }
 
+func TestProjectFilesNoticesBunSelection(t *testing.T) {
+	site := t.TempDir()
+	d := daemon{cfg: &config.Config{Sites: []config.Site{{Name: "app", Path: site, Type: config.TypeNode}}}}
+	npm := d.projectFiles()
+	lock := filepath.Join(site, "bun.lock")
+	writeFile(t, lock, "")
+	if d.projectFiles() == npm {
+		t.Fatal("adding bun.lock did not change the dev server fingerprint")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if d.projectFiles() != npm {
+		t.Fatal("removing bun.lock did not restore npm")
+	}
+}
+
 func TestProjectFilesNoticesReverbBeingInstalled(t *testing.T) {
 	site := t.TempDir()
 	d := daemon{cfg: &config.Config{Sites: []config.Site{{Name: "app", Path: site}}}}
