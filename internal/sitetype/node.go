@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+
+	"flock/internal/jsproject"
 )
 
 // nodeType is a Node.js app: its dev server is the project's dev script.
@@ -33,22 +35,19 @@ func DevScript(dir string) string {
 	return pkg.Scripts["dev"]
 }
 
-// nodeCommand runs the project's dev script; npm passes what follows -- to it.
-const nodeCommand = "npm run dev -- --port "
-
 // nextDev matches a dev script that runs Next.js's dev server.
 var nextDev = regexp.MustCompile(`(^|[\s;&|(])next\s+dev\b`)
 
-func (nodeType) App() string  { return "Node.js app" }
-func (nodeType) Runs() string { return "npm run dev" }
+func (nodeType) App() string            { return "Node.js app" }
+func (nodeType) Runs(dir string) string { return jsproject.RunScript(dir, "dev") }
 
 // Requires is nothing: the Node.js version a site uses is the daemon's to pick and install.
 func (nodeType) Requires() []Requirement { return nil }
 
-// Command is the project's dev script, told its port. Its Node.js version is the one the shims
-// on PATH pick.
+// Command is the project's dev script, told its port. Node.js projects use Flock's Node shims;
+// Bun projects use Bun from PATH.
 func (nodeType) Command(run Run) Command {
-	shell := nodeCommand + strconv.Itoa(run.Port)
+	shell := jsproject.RunScript(run.Dir, "dev", "--port", strconv.Itoa(run.Port))
 	// next dev listens on every interface unless told otherwise: past the web server's local-only
 	// guard and a share's protections, to the whole network.
 	if nextDev.MatchString(DevScript(run.Dir)) {
@@ -57,8 +56,11 @@ func (nodeType) Command(run Run) Command {
 	return Command{Shell: shell, PortEnv: true}
 }
 
-// Problem is a package.json without a dev script.
+// Problem reports when a Bun project cannot start because Bun isn't installed on PATH.
 func (nodeType) Problem(run Run) string {
+	if jsproject.Manager(run.Dir) == jsproject.Bun && !jsproject.HasExecutable("bun", run.SearchPath) {
+		return "Bun isn't installed: install Bun and make sure `bun` is on PATH"
+	}
 	if DevScript(run.Dir) == "" {
 		return fmt.Sprintf("%s has no dev script in package.json for Flock to run", run.Name)
 	}

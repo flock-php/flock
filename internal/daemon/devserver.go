@@ -447,6 +447,7 @@ func (d *daemon) devSiteProblem(dev sitetype.DevServer, run sitetype.Run, env []
 			path = p
 		}
 	}
+	run.SearchPath = path
 	var names, missing []string
 	for _, r := range dev.Requires() {
 		names = append(names, r.Name)

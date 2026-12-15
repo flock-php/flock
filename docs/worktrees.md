@@ -39,10 +39,10 @@ When Flock notices a new worktree, it:
 3. runs `composer install`, unless the lock file is the site's. A new Laravel `.env` gets an app key.
 4. sets up the [database](#databases): by default the worktree uses the site's.
 5. runs `npm install` (or pnpm, yarn or bun, by lock file), unless the lock file is the site's.
-6. for a Laravel app, does what a fresh checkout lacks, where the project needs it: `php artisan storage:link` when the site has the `public/storage` link, `php artisan boost:update` when the project uses [Laravel Boost](https://laravel.com/docs/boost) (its agent files aren't committed), and `npm run build` when it builds its assets with Vite. If one of these fails, the setup's log says so and the worktree counts as set up.
+6. for a Laravel app, does what a fresh checkout lacks, where the project needs it: `php artisan storage:link` when the site has the `public/storage` link, `php artisan boost:update` when the project uses [Laravel Boost](https://laravel.com/docs/boost) (its agent files aren't committed), and builds Vite assets with `npm run build` (or `bun run --bun build` for a Bun project). If one of these fails, the setup's log says so and the worktree counts as set up.
 7. runs your `after_create` hook (below).
 
-Nothing the worktree already has is copied over, and the `.env` is only changed where it says here. `public/build` isn't copied, so the worktree never serves the site's built assets: Flock builds them for the worktree, and `npm run dev` in it takes over while it runs. To skip the build, set `build: false` in `flock.yml`.
+Nothing the worktree already has is copied over, and the `.env` is only changed where it says here. `public/build` isn't copied, so the worktree never serves the site's built assets: Flock builds them for the worktree, and the project's dev script takes over while it runs. To skip the build, set `build: false` in `flock.yml`.
 
 A Laravel worktree also gets keys of its own on the Redis and cache it shares with the site. Laravel names them after `APP_NAME`, which the worktree has from the site's `.env`, so without this a queue worker in the worktree would take the site's jobs, and both would read each other's cache. Flock sets `REDIS_PREFIX`, `CACHE_PREFIX` and, with Laravel Horizon, `HORIZON_PREFIX` for the worktree, e.g. `acme_feature_auth_cache_`; a prefix the site sets gets the worktree's name added. When `SESSION_DOMAIN` shares the session cookie with the site (`.acme.test`), the worktree gets a `SESSION_COOKIE` of its own too. With the database queue or cache and a shared database, the worktree and the site still share those tables: give the worktree a [database of its own](#databases).
 
@@ -116,7 +116,7 @@ worktrees:
   path: "../{{folder}}-{{branch}}" # where `flock worktree add` creates them
   database: shared                 # shared, copy or fresh
   migrate: true                    # run the migrations for a copy or fresh database
-  build: true                      # npm run build, for a project that uses Vite
+  build: true                      # build JS assets, for a project that uses Vite
   copy:                            # files git doesn't track, copied from the site
     - storage/app/private
     - .env.testing

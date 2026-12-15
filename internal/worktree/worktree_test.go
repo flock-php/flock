@@ -358,4 +358,23 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 	if got := read(t, calls); got != "exec php artisan boost:update --no-interaction\n" {
 		t.Errorf("again: %q", got)
 	}
+
+	// A Bun lockfile makes the worktree use Bun for its Vite build too.
+	write(t, filepath.Join(wt, "bun.lock"), "")
+	_ = os.Remove(filepath.Join(wt, "public", "build", "manifest.json"))
+	bunCalls, bunBin := filepath.Join(t.TempDir(), "bun-calls"), t.TempDir()
+	write(t, filepath.Join(bunBin, "bun"), "#!/bin/sh\necho \"$*\" >> "+bunCalls+"\n")
+	if err := os.Chmod(filepath.Join(bunBin, "bun"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	job.BinDirs = []string{bunBin}
+	job.Settings.Build = true
+	_ = os.Remove(calls)
+	job.laravelSteps(context.Background(), &bytes.Buffer{}, func(string) {})
+	if got := read(t, calls); got != "exec php artisan boost:update --no-interaction\n" {
+		t.Errorf("Bun build made unexpected Flock calls: %q", got)
+	}
+	if got := read(t, bunCalls); got != "run --bun build\n" {
+		t.Errorf("Bun build command = %q, want %q", got, "run --bun build\n")
+	}
 }
