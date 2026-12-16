@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if !validCommand(os.Args[1:]) {
-		fail(errors.New("usage: github pr | pr-review | issue triage|assignment|close | merge | release-sync <pr-number> <milestone-number>"))
+		fail(errors.New("usage: github pr | pr-review | issue triage|assignment|close|reopen | merge | release-sync <pr-number> <milestone-number>"))
 	}
 	owner, repo, err := parseRepository(os.Getenv("GITHUB_REPOSITORY"))
 	if err != nil {
@@ -61,6 +61,8 @@ func main() {
 			err = issue.Assignment(ctx, client, owner, repo, event, os.Stdout)
 		case "close":
 			err = issue.Close(ctx, client, owner, repo, event, os.Stdout)
+		case "reopen":
+			err = issue.Reopen(ctx, client, owner, repo, event, os.Stdout)
 		}
 	case "merge":
 		err = merge.Run(ctx, client, owner, repo, event, os.Getenv("GITHUB_RUN_ID"), os.Stdout)
@@ -80,7 +82,7 @@ func validCommand(args []string) bool {
 	if len(args) == 1 {
 		return args[0] == "pr" || args[0] == "pr-review" || args[0] == "merge"
 	}
-	return len(args) == 2 && args[0] == "issue" && (args[1] == "triage" || args[1] == "assignment" || args[1] == "close")
+	return len(args) == 2 && args[0] == "issue" && (args[1] == "triage" || args[1] == "assignment" || args[1] == "close" || args[1] == "reopen")
 }
 
 func releaseSyncArguments(args []string) (int, int, error) {

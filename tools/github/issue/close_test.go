@@ -59,3 +59,47 @@ func TestCloseReturnsLabelFailure(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 }
+
+func TestReopenRemovesNoPlansLabel(t *testing.T) {
+	var requests int
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodDelete || r.URL.Path != "/repos/flock-php/flock/issues/73/labels/no plans" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `[]`)
+	})
+	err := Reopen(context.Background(), client, "flock-php", "flock", []byte(`{"action":"reopened","issue":{"number":73}}`))
+	if err != nil || requests != 1 {
+		t.Fatalf("Reopen() error = %v, requests = %d", err, requests)
+	}
+}
+
+func TestReopenHandlesMissingLabelAndErrors(t *testing.T) {
+	for _, test := range []struct {
+		status  int
+		wantErr bool
+	}{
+		{status: http.StatusNotFound},
+		{status: http.StatusInternalServerError, wantErr: true},
+	} {
+		client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "failure", test.status)
+		})
+		err := Reopen(context.Background(), client, "flock-php", "flock", []byte(`{"action":"reopened","issue":{"number":73}}`))
+		if (err != nil) != test.wantErr {
+			t.Errorf("status %d: Reopen() error = %v", test.status, err)
+		}
+	}
+}
+
+func TestReopenSkipsOtherEvents(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	})
+	for _, event := range []string{`{"action":"closed","issue":{"number":73}}`, `{"action":"reopened"}`} {
+		if err := Reopen(context.Background(), client, "flock-php", "flock", []byte(event)); err != nil {
+			t.Errorf("Reopen(%s): %v", event, err)
+		}
+	}
+}

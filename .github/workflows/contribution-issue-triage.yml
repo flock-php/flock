@@ -3,7 +3,7 @@ name: Issue Triage
 
 on:
   issues:
-    types: [ opened, assigned, closed ]
+    types: [ opened, assigned, closed, reopened ]
 
 permissions:
   contents: read
@@ -37,5 +37,11 @@ jobs:
       - name: Label issues closed as not planned
         if: github.event.action == 'closed'
         run: go run ./tools/github issue close
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Remove no plans label from reopened issues
+        if: github.event.action == 'reopened'
+        run: go run ./tools/github issue reopen
         env:
           GITHUB_TOKEN: ${{ github.token }}
