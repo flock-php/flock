@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"flock/internal/api"
+	"flock/internal/config"
 	"flock/internal/postgres"
 )
 
@@ -288,6 +289,28 @@ func (c *cliPGService) Apply(version string, enable bool) error {
 		c.s.cfg.Services.SetRunning("postgres", true)
 	}
 	return c.s.cfg.Save(c.s.root)
+}
+
+// EnableMajor, DisableMajor and ExtraMajors keep the majors that run next to the active one in
+// config.json too, so it never names a build that was removed or became the active one.
+func (c *cliPGService) EnableMajor(id string, port int) error {
+	major := postgres.MajorOf(id)
+	port, err := postgres.ExtraPort(c.s.cfg, major, port)
+	if err != nil {
+		return err
+	}
+	c.s.cfg.Services.SetPGLine(major, config.PGLineRun{ID: id, Port: port})
+	c.s.cfg.Services.SetRunning("postgres", true)
+	return c.s.cfg.Save(c.s.root)
+}
+
+func (c *cliPGService) DisableMajor(major string) error {
+	c.s.cfg.Services.RemovePGLine(major)
+	return c.s.cfg.Save(c.s.root)
+}
+
+func (c *cliPGService) ExtraMajors() map[string]config.PGLineRun {
+	return c.s.cfg.Services.PostgresExtra
 }
 
 func (c *cliPGService) Running() bool { return false }

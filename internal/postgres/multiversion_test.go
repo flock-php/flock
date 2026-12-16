@@ -1,0 +1,155 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"flock/internal/binaries/binariestest"
+	"flock/internal/config"
+)
+
+// fakeMultiService also records the majors enabled next to the active one, like config.json would.
+type fakeMultiService struct {
+	fakeService
+	extraMu    sync.Mutex
+	extras     map[string]config.PGLineRun
+	disableErr error
+}
+
+func (f *fakeMultiService) EnableMajor(id string, port int) error {
+	f.extraMu.Lock()
+	defer f.extraMu.Unlock()
+	if f.extras == nil {
+		f.extras = map[string]config.PGLineRun{}
+	}
+	f.extras[MajorOf(id)] = config.PGLineRun{ID: id, Port: port}
+	return nil
+}
+
+func (f *fakeMultiService) DisableMajor(major string) error {
+	f.extraMu.Lock()
+	defer f.extraMu.Unlock()
+	if f.disableErr != nil {
+		return f.disableErr
+	}
+	delete(f.extras, major)
+	return nil
+}
+
+func (f *fakeMultiService) ExtraMajors() map[string]config.PGLineRun {
+	f.extraMu.Lock()
+	defer f.extraMu.Unlock()
+	out := map[string]config.PGLineRun{}
+	for k, v := range f.extras {
+		out[k] = v
+	}
+	return out
+}
+
+func newMultiTestManager(t *testing.T) (*Manager, *fakeMultiService, *binariestest.Server) {
+	t.Helper()
+	m, _, srv := newTestManager(t)
+	svc := &fakeMultiService{}
+	m.Service = svc
+	return m, svc, srv
+}
+
+func TestManagerKeepsEnabledMajorsConsistent(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	if err := m.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, major := range []string{"18", "17"} {
+		if err := m.Install(ctx, major); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.EnableMajor(ctx, "17", 5555); err != nil {
+		t.Fatal(err)
+	}
+	if got := major(t, m.Versions(), "17"); !got.Running || got.RunPort != 5555 || got.Active {
+		t.Fatalf("enabled: %+v", got)
+	}
+
+	// Updating the enabled major moves it to the new build on its port; the old build goes after.
+	srv.Withdraw(Package, "17.6")
+	srv.Publish(Package, "17.7", 1, pkg, nil)
+	if err := m.Update(ctx, "17"); err != nil {
+		t.Fatal(err)
+	}
+	if r := svc.ExtraMajors()["17"]; r.ID != "17.7-build1" || r.Port != 5555 {
+		t.Fatalf("after update: %+v", r)
+	}
+	if m.Installer.Installed("17.6-build1") || !m.Installer.Installed("17.7-build1") {
+		t.Fatal("the old build must go once the enabled major runs the new one")
+	}
+
+	// An uninstall stops nothing and removes nothing when the major can't be stopped.
+	svc.disableErr = errors.New("reload failed")
+	if err := m.Uninstall(ctx, "18", false); err == nil {
+		t.Fatal("want the stop error")
+	}
+	if !m.Installer.Installed("18.6-build1") || svc.current() != "18.6-build1" {
+		t.Fatalf("uninstall went ahead: %+v", svc.applied)
+	}
+	svc.disableErr = nil
+
+	// When the active major goes, the enabled one takes over and no longer runs next to it.
+	if err := m.Uninstall(ctx, "18", false); err != nil {
+		t.Fatal(err)
+	}
+	if svc.current() != "17.7-build1" {
+		t.Fatalf("active: %q", svc.current())
+	}
+	if _, ok := svc.ExtraMajors()["17"]; ok {
+		t.Fatal("the new active major is still enabled next to itself")
+	}
+}
+
+func TestManagerActivateFailsWhenEnabledMajorDoesNotStop(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	for _, major := range []string{"18", "17"} {
+		if err := m.Install(ctx, major); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.EnableMajor(ctx, "17", 5555); err != nil {
+		t.Fatal(err)
+	}
+	svc.disableErr = errors.New("reload failed")
+	if err := m.Activate(ctx, "17"); err == nil || svc.current() != "18.6-build1" {
+		t.Fatalf("activate: %v, active %q", err, svc.current())
+	}
+}
+
+func TestExtraPort(t *testing.T) {
+	cfg := config.Default()
+	cfg.Services.Postgres = "18.6-build1"
+	cfg.Services.SetPGLine("16", config.PGLineRun{ID: "16.9-build1", Port: 5440})
+
+	if p, err := ExtraPort(cfg, "17", 0); err != nil || p <= cfg.Ports.Postgres || p == 5440 {
+		t.Fatalf("suggested: %d %v", p, err)
+	}
+	if _, err := ExtraPort(cfg, "17", 80); !errors.Is(err, ErrInvalidPort) {
+		t.Fatalf("out of range: %v", err)
+	}
+	if _, err := ExtraPort(cfg, "17", cfg.Ports.Postgres); !errors.Is(err, ErrPortTaken) {
+		t.Fatalf("the active major's port: %v", err)
+	}
+	if _, err := ExtraPort(cfg, "17", 5440); !errors.Is(err, ErrPortTaken) {
+		t.Fatalf("another major's port: %v", err)
+	}
+	if p, err := ExtraPort(cfg, "16", 5440); err != nil || p != 5440 {
+		t.Fatalf("its own port: %d %v", p, err)
+	}
+}

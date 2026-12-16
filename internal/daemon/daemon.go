@@ -1222,6 +1222,10 @@ func (s pgService) Reload() error { return s.d.reload() }
 func (s pgService) EnableMajor(id string, port int) error {
 	major := postgres.MajorOf(id)
 	return s.d.Mutate(func(cfg *config.Config) error {
+		port, err := postgres.ExtraPort(cfg, major, port)
+		if err != nil {
+			return err
+		}
 		cfg.Services.SetPGLine(major, config.PGLineRun{ID: id, Port: port})
 		cfg.Services.SetRunning("postgres", true)
 		return nil

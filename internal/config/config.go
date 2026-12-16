@@ -99,7 +99,7 @@ type LineRun struct {
 
 // PGLineRun is a non-active PostgreSQL major configured to run on its own port.
 type PGLineRun struct {
-	ID   string `json:"id"`   // build ID, e.g. "17.4-build1"
+	ID   string `json:"id"` // build ID, e.g. "17.4-build1"
 	Port int    `json:"port"`
 }
 

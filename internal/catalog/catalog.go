@@ -169,12 +169,12 @@ type LineState struct {
 	Latest     string `json:"latest"`
 	Prerelease bool   `json:"prerelease"`
 	Installed  bool   `json:"installed"`
-	Version    string `json:"version"` // the installed version, "" when not installed
-	Active     bool   `json:"active"`  // the installed version is the one that runs
-	Running    bool   `json:"running"` // this line is configured to run (active or enabled)
+	Version    string `json:"version"`            // the installed version, "" when not installed
+	Active     bool   `json:"active"`             // the installed version is the one that runs
+	Running    bool   `json:"running"`            // this line is configured to run (active or enabled)
 	RunPort    int    `json:"run_port,omitempty"` // the port this line runs on, when running
-	Update     bool   `json:"update"`  // Latest (or a newer build of it) can replace Version
-	Yanked     string `json:"yanked"`  // why the installed build was withdrawn, "" when it wasn't
+	Update     bool   `json:"update"`             // Latest (or a newer build of it) can replace Version
+	Yanked     string `json:"yanked"`             // why the installed build was withdrawn, "" when it wasn't
 	HasData    bool   `json:"has_data"`
 }
 
@@ -683,13 +683,22 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 	active, hasActive := cfg.Services.Extra(k.ID)
 	hasActive = hasActive && installed(m.root, k.ID, active.Version)
 	activate := !hasActive || k.LineOf(active.Version) == line
+	// The lines enabled next to the active one; the line installed here when it is one of them.
+	lines := active.Lines
+	enabled, isEnabled := lines[line]
+	isEnabled = isEnabled && !activate
 
-	// A reinstall (a new build of the same version) replaces it: when it is the one running, stop
+	// A reinstall (a new build of the same version) replaces it: when it is one that runs, stop
 	// it first (Windows locks its files).
 	dir := Dir(m.root, k.ID, version)
 	if _, err := os.Stat(dir); err == nil {
 		if hasActive && active.Version == version {
 			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveExtra(k.ID); return nil }); err != nil {
+				return err
+			}
+		}
+		if isEnabled && enabled.Version == version {
+			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveLine(k.ID, line); return nil }); err != nil {
 				return err
 			}
 		}
@@ -709,8 +718,33 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 			if err := CheckPort(cfg, k.ID, port); err != nil {
 				return err
 			}
-			cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: offer.Build, Port: port})
+			// The lines enabled next to it keep running. A reinstall removed the entry above, so
+			// they come from the configuration read before it.
+			keep := lines
+			if x, ok := cfg.Services.Extra(k.ID); ok {
+				keep = x.Lines
+			}
+			var runs map[string]config.LineRun
+			for l, lr := range keep {
+				if l == line {
+					continue
+				}
+				if runs == nil {
+					runs = map[string]config.LineRun{}
+				}
+				runs[l] = lr
+			}
+			cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: offer.Build, Port: port, Lines: runs})
 			cfg.Services.SetRunning(k.ID, true)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	} else if isEnabled {
+		// An enabled line moves to the new version on its port before the old version goes.
+		err = m.mutate(func(cfg *config.Config) error {
+			cfg.Services.SetLine(k.ID, line, config.LineRun{Version: version, Build: offer.Build, Port: enabled.Port})
 			return nil
 		})
 		if err != nil {
