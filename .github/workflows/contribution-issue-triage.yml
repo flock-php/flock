@@ -3,7 +3,7 @@ name: Issue Triage
 
 on:
   issues:
-    types: [ opened, assigned ]
+    types: [ opened, assigned, closed ]
 
 permissions:
   contents: read
@@ -31,5 +31,11 @@ jobs:
       - name: Assignment
         if: github.event.action == 'assigned'
         run: go run ./tools/github issue assignment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Label issues closed as not planned
+        if: github.event.action == 'closed'
+        run: go run ./tools/github issue close
         env:
           GITHUB_TOKEN: ${{ github.token }}
