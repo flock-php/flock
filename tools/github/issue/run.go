@@ -9,9 +9,8 @@ import (
 )
 
 type issueEvent struct {
-	action      string
-	stateReason string
-	issue       contribution.Issue
+	action string
+	issue  contribution.Issue
 }
 
 func parseIssueEvent(data []byte) (issueEvent, error) {
@@ -23,5 +22,5 @@ func parseIssueEvent(data []byte) (issueEvent, error) {
 	if item == nil {
 		return issueEvent{action: event.GetAction()}, nil
 	}
-	return issueEvent{action: event.GetAction(), stateReason: event.GetIssue().GetStateReason(), issue: *item}, nil
+	return issueEvent{action: event.GetAction(), issue: *item}, nil
 }
