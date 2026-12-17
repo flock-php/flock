@@ -2,7 +2,9 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"flock/internal/config"
@@ -80,5 +82,68 @@ func TestUpdatesKeepEnabledLinesRunning(t *testing.T) {
 	m.Wait()
 	if x, lr := lineOf(); x.Version != "9.7.3" || x.Build != 2 || lr.Port != linePort {
 		t.Fatalf("after the active line's reinstall: %+v", x)
+	}
+}
+
+func TestFailedReinstallKeepsPreviousBuildAndLines(t *testing.T) {
+	k := testKind()
+	m, srv, root := newTestManager(t, k)
+	srv.Publish("mysql", "9.7.2", 1, mysqlPackage(t, "9.7.2"), nil)
+	srv.Publish("mysql", "8.4.11", 1, mysqlPackage(t, "8.4.11"), nil)
+	if err := m.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	port, linePort := freePort(t), freePort(t)
+	for _, line := range []string{"9.7", "8.4"} {
+		if err := m.Start("mysql", line, map[string]int{"9.7": port}[line]); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+	}
+	if err := m.EnableLine("mysql", "8.4", linePort); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another service claims the port while the new build downloads, so the reinstall can't commit.
+	prepare := k.Prepare
+	k.Prepare = func(dir string) error {
+		cfg, err := config.Load(root)
+		if err != nil {
+			return err
+		}
+		cfg.Services.SetExtra("other", config.Extra{Version: "1.0.0", Port: port})
+		if err := cfg.Save(root); err != nil {
+			return err
+		}
+		return prepare(dir)
+	}
+	srv.Publish("mysql", "9.7.2", 2, mysqlPackage(t, "9.7.2 build 2"), nil)
+	_ = m.Check(context.Background())
+	if err := m.Start("mysql", "9.7", 0); err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, ok := cfg.Services.Extra("mysql")
+	if !ok || x.Version != "9.7.2" || x.Build != 1 || x.Port != port || x.Lines["8.4"].Port != linePort {
+		t.Fatalf("configuration after the failed reinstall: %+v (installed %v)", x, ok)
+	}
+	b, err := os.ReadFile(filepath.Join(Dir(root, "mysql", "9.7.2"), buildFile))
+	if err != nil || string(b) != "1" {
+		t.Fatalf("previous build not kept: %q %v", b, err)
+	}
+}
+
+func TestDisableLineWaitsForInstall(t *testing.T) {
+	m, _, _ := newTestManager(t, testKind())
+	m.mu.Lock()
+	m.jobs["mysql"] = &job{State: "running"}
+	m.mu.Unlock()
+	if err := m.DisableLine("mysql", "8.4"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("disable during an install: %v", err)
 	}
 }

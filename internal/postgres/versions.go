@@ -50,6 +50,9 @@ type Service interface {
 type MultiService interface {
 	Service
 	EnableMajor(id string, port int) error
+	// ReplaceMajor points an enabled non-active major at the build id on port, without switching
+	// PostgreSQL on: an update keeps a stopped service stopped.
+	ReplaceMajor(id string, port int) error
 	DisableMajor(major string) error
 	ExtraMajors() map[string]config.PGLineRun
 }
@@ -483,14 +486,14 @@ func (m *Manager) update(ctx context.Context, major, current string, latest bina
 // port. When the new build doesn't come up, it goes back to r's and removes id.
 func (m *Manager) updateExtra(ctx context.Context, ms MultiService, id string, r config.PGLineRun, enabled bool) error {
 	undo := func(err error) error {
-		_ = ms.EnableMajor(r.ID, r.Port)
+		_ = ms.ReplaceMajor(r.ID, r.Port)
 		_ = os.RemoveAll(m.Installer.Dir(id))
 		return fmt.Errorf("PostgreSQL %s did not start, so Flock kept %s: %w", VersionOf(id), VersionOf(r.ID), err)
 	}
 	if err := m.prepare(id); err != nil {
 		return err
 	}
-	if err := ms.EnableMajor(id, r.Port); err != nil {
+	if err := ms.ReplaceMajor(id, r.Port); err != nil {
 		return undo(err)
 	}
 	if enabled {
@@ -672,6 +675,13 @@ func (m *Manager) EnableMajor(ctx context.Context, major string, port int) error
 
 // DisableMajor stops a running non-active major. Its install and data stay.
 func (m *Manager) DisableMajor(ctx context.Context, major string) error {
+	// Like the other operations, so an update can't bring back a major disabled while it runs.
+	done, err := m.begin(major, "disabling")
+	if err != nil {
+		return err
+	}
+	defer done()
+
 	ms, ok := m.Service.(MultiService)
 	if !ok {
 		return errors.New("running several PostgreSQL versions is not supported here")

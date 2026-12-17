@@ -1232,6 +1232,13 @@ func (s pgService) EnableMajor(id string, port int) error {
 	})
 }
 
+func (s pgService) ReplaceMajor(id string, port int) error {
+	return s.d.Mutate(func(cfg *config.Config) error {
+		cfg.Services.SetPGLine(postgres.MajorOf(id), config.PGLineRun{ID: id, Port: port})
+		return nil
+	})
+}
+
 func (s pgService) DisableMajor(major string) error {
 	return s.d.Mutate(func(cfg *config.Config) error {
 		cfg.Services.RemovePGLine(major)

@@ -25,6 +25,17 @@ func (f *fakeMultiService) EnableMajor(id string, port int) error {
 		f.extras = map[string]config.PGLineRun{}
 	}
 	f.extras[MajorOf(id)] = config.PGLineRun{ID: id, Port: port}
+	// Like the real services, enabling a major switches PostgreSQL on.
+	f.mu.Lock()
+	f.enabled = true
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeMultiService) ReplaceMajor(id string, port int) error {
+	f.extraMu.Lock()
+	defer f.extraMu.Unlock()
+	f.extras[MajorOf(id)] = config.PGLineRun{ID: id, Port: port}
 	return nil
 }
 
@@ -151,5 +162,52 @@ func TestExtraPort(t *testing.T) {
 	}
 	if p, err := ExtraPort(cfg, "16", 5440); err != nil || p != 5440 {
 		t.Fatalf("its own port: %d %v", p, err)
+	}
+}
+
+func TestManagerUpdateKeepsStoppedPostgresStopped(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	for _, major := range []string{"18", "17"} {
+		if err := m.Install(ctx, major); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.EnableMajor(ctx, "17", 5555); err != nil {
+		t.Fatal(err)
+	}
+	// The user switches PostgreSQL off.
+	svc.mu.Lock()
+	svc.enabled = false
+	svc.mu.Unlock()
+
+	srv.Withdraw(Package, "17.6")
+	srv.Publish(Package, "17.7", 1, pkg, nil)
+	if err := m.Update(ctx, "17"); err != nil {
+		t.Fatal(err)
+	}
+	if r := svc.ExtraMajors()["17"]; r.ID != "17.7-build1" || r.Port != 5555 {
+		t.Fatalf("after update: %+v", r)
+	}
+	if _, enabled := svc.Active(); enabled {
+		t.Fatal("updating an enabled major switched a stopped PostgreSQL on")
+	}
+}
+
+func TestManagerDisableMajorWaitsForOperation(t *testing.T) {
+	m, _, _ := newMultiTestManager(t)
+	done, err := m.begin("17", "updating")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DisableMajor(context.Background(), "17"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("disable during an update: %v", err)
+	}
+	done()
+	if err := m.DisableMajor(context.Background(), "17"); err != nil {
+		t.Fatal(err)
 	}
 }

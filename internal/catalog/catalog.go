@@ -689,27 +689,57 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 	isEnabled = isEnabled && !activate
 
 	// A reinstall (a new build of the same version) replaces it: when it is one that runs, stop
-	// it first (Windows locks its files).
+	// it first (Windows locks its files). The old build moves aside and comes back, with its
+	// configuration, when the new one isn't installed after all.
+	undo := func() {}
 	dir := Dir(m.root, k.ID, version)
 	if _, err := os.Stat(dir); err == nil {
-		if hasActive && active.Version == version {
+		removeActive := hasActive && active.Version == version
+		removeLine := isEnabled && enabled.Version == version
+		wasRunning := cfg.Services.Running(k.ID)
+		restore := func() {
+			_ = m.mutate(func(cfg *config.Config) error {
+				if removeActive {
+					if _, ok := cfg.Services.Extra(k.ID); !ok {
+						cfg.Services.SetExtra(k.ID, active)
+						cfg.Services.SetRunning(k.ID, wasRunning)
+					}
+				}
+				if removeLine {
+					cfg.Services.SetLine(k.ID, line, enabled)
+				}
+				return nil
+			})
+		}
+		if removeActive {
 			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveExtra(k.ID); return nil }); err != nil {
 				return err
 			}
 		}
-		if isEnabled && enabled.Version == version {
+		if removeLine {
 			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveLine(k.ID, line); return nil }); err != nil {
+				restore()
 				return err
 			}
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		previous := filepath.Join(tmp, "previous")
+		if err := os.Rename(dir, previous); err != nil {
+			restore()
 			return err
+		}
+		undo = func() {
+			_ = os.RemoveAll(dir)
+			if os.Rename(previous, dir) == nil {
+				restore()
+			}
 		}
 	}
 	if err := os.Rename(staged, dir); err != nil {
+		undo()
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, buildFile), []byte(strconv.Itoa(offer.Build)), 0o644); err != nil {
+		undo()
 		return err
 	}
 
@@ -739,6 +769,7 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 			return nil
 		})
 		if err != nil {
+			undo()
 			return err
 		}
 	} else if isEnabled {
@@ -748,6 +779,7 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 			return nil
 		})
 		if err != nil {
+			undo()
 			return err
 		}
 	}
@@ -997,7 +1029,8 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 
 // DisableLine stops a running non-active line. Its install and data stay.
 func (m *Manager) DisableLine(id, line string) error {
-	if _, err := m.Kind(id); err != nil {
+	// Like EnableLine: an install that runs would write the line back when it commits.
+	if _, err := m.idle(id); err != nil {
 		return err
 	}
 	return m.mutate(func(cfg *config.Config) error {
