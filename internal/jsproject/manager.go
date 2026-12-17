@@ -9,14 +9,12 @@ import (
 )
 
 const (
-	NPM  = "npm"
-	PNPM = "pnpm"
-	Yarn = "yarn"
-	Bun  = "bun"
+	NPM = "npm"
+	Bun = "bun"
 )
 
 var lockfiles = []struct{ name, manager string }{
-	{"package-lock.json", NPM}, {"pnpm-lock.yaml", PNPM}, {"yarn.lock", Yarn}, {"bun.lock", Bun}, {"bun.lockb", Bun},
+	{"package-lock.json", NPM}, {"bun.lock", Bun}, {"bun.lockb", Bun},
 }
 
 // Lockfile returns the name and package manager indicated by dir's lockfile. When a project has

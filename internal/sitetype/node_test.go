@@ -34,7 +34,7 @@ func TestBunProjectNeedsBunOnPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bun.lock"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := (nodeType{}).Problem(Run{Dir: dir}), "Bun isn't installed: install Bun and make sure `bun` is on PATH"; got != want {
+	if got, want := (nodeType{}).Problem(Run{Dir: dir}), "Bun isn't installed: run `flock services install bun` or put `bun` on PATH"; got != want {
 		t.Fatalf("Problem without Bun = %q, want %q", got, want)
 	}
 

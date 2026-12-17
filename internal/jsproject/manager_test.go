@@ -12,8 +12,8 @@ func TestManagerUsesTheProjectLockfile(t *testing.T) {
 		lock, want string
 	}{
 		{"package-lock.json", NPM},
-		{"pnpm-lock.yaml", PNPM},
-		{"yarn.lock", Yarn},
+		{"pnpm-lock.yaml", NPM},
+		{"yarn.lock", NPM},
 		{"bun.lock", Bun},
 		{"bun.lockb", Bun},
 	} {

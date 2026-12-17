@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +81,35 @@ func freePort(t *testing.T) int {
 	}
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestBunInstallsWithoutAServerOrPort(t *testing.T) {
+	m, srv, root := newTestManager(t, Kinds(runtime.GOOS)...)
+	name := exe(runtime.GOOS, "bun")
+	srv.Publish("bun", "1.3.0", 1, binariestest.Zip(t, map[string]string{name: "bun", "LICENSE": "license"}), nil)
+	if err := m.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start("bun", "", 3100); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Bun should reject a port: %v", err)
+	}
+	if err := m.Start("bun", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	e, ok := m.Catalog().Find("bun")
+	if !ok || e.Installed != "1.3.0" || e.Port != 0 || e.Job != nil {
+		t.Fatalf("installed runtime: %+v", e)
+	}
+	if !exists(filepath.Join(Dir(root, "bun", e.Installed), name)) {
+		t.Fatal("missing Bun executable")
+	}
+	if err := m.Uninstall("bun", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := m.Catalog().Find("bun"); e.Installed != "" {
+		t.Fatalf("Bun is still installed: %+v", e)
+	}
 }
 
 func TestInstallUpdateSwitchAndUninstall(t *testing.T) {
@@ -359,15 +389,21 @@ func TestLines(t *testing.T) {
 
 // examples are a version of each service, for the specs.
 var examples = map[string]string{"mysql": "9.7.2", "mariadb": "11.8.9", "mongodb": "8.0.34", "valkey": "9.1.2", "redis": "8.4.7",
-	"meilisearch": "1.55.0", "typesense": "30.2", "rustfs": "1.0.2"}
+	"meilisearch": "1.55.0", "typesense": "30.2", "rustfs": "1.0.2", "bun": "1.3.0"}
 
 func TestKinds(t *testing.T) {
-	for _, goos := range []string{"darwin", "windows"} {
+	for _, goos := range []string{"darwin", "windows", "linux"} {
 		kinds := Kinds(goos)
 		if len(kinds) != len(examples) {
 			t.Fatalf("%s: %d kinds", goos, len(kinds))
 		}
 		for _, k := range kinds {
+			if k.ID == "bun" {
+				if !k.Runtime || k.DefaultPort != 0 || k.Spec != nil || k.Prepare == nil || k.LineOf(examples[k.ID]) != "1" {
+					t.Errorf("invalid runtime %+v", k)
+				}
+				continue
+			}
 			if k.Name == "" || k.Category == "" || k.Description == "" || k.DefaultPort == 0 || k.Line == nil || k.Spec == nil || k.Env == nil ||
 				k.LineOf(examples[k.ID]) == "" {
 				t.Errorf("incomplete kind %+v", k)
@@ -388,6 +424,9 @@ func TestSpecsBindToLocalhost(t *testing.T) {
 	root := t.TempDir()
 	for _, goos := range []string{"darwin", "windows"} {
 		for _, k := range Kinds(goos) {
+			if k.Runtime {
+				continue
+			}
 			if k.ID == "mysql" || k.ID == "mariadb" {
 				continue // they initialise their data with the real server first
 			}

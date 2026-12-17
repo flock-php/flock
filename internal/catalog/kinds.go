@@ -31,6 +31,11 @@ func Kinds(goos string) []*Kind {
 		meilisearch(goos),
 		typesense(goos),
 		rustfs(goos),
+		{
+			ID: "bun", Name: "Bun", Category: "Runtime", Runtime: true, Line: major,
+			Description: "JavaScript runtime for dev servers and worktrees with a bun.lock or bun.lockb file.",
+			Prepare:     needs(exe(goos, "bun")),
+		},
 	}
 }
 

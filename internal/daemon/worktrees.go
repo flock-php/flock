@@ -14,7 +14,6 @@ import (
 	"flock/internal/api"
 	"flock/internal/config"
 	"flock/internal/mcpclients"
-	"flock/internal/node"
 	"flock/internal/worktree"
 )
 
@@ -164,7 +163,7 @@ func (d *daemon) worktreeJob(cfg *config.Config, parentName, path string, site c
 		Site: parent.Path, Path: path, Parent: parent.Name, Branch: site.Branch,
 		Domain: domain, ParentDomain: cfg.Domain(parent), Secured: parent.Secured, Settings: settings,
 		Flock:    mcpclients.Executable(d.root),
-		BinDirs:  []string{filepath.Join(d.root, "bin"), node.GlobalBin(node.CurrentGlobalDir(d.root))},
+		BinDirs:  d.projectBinDirs(cfg),
 		AsRoot:   runningAsRoot(),
 		DBMode:   mode,
 		Database: worktree.Database{Engine: entry.Engine, Name: entry.Database, Service: entry.Service},

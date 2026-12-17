@@ -289,7 +289,7 @@ func (c *Config) UsedPorts(except string) map[int]string {
 		used[c.Ports.Postgres] = "postgres"
 	}
 	for id, x := range c.Services.Extras {
-		if id != except && x.Version != "" {
+		if id != except && x.Version != "" && x.Port != 0 {
 			used[x.Port] = id
 		}
 	}

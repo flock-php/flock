@@ -126,7 +126,7 @@ func (d *daemon) devSpec(cfg *config.Config, site config.Site, dev sitetype.DevS
 	}
 	// Only the site's own domain (and its subdomains) for Vite's allowed hosts: Vite before 8 takes
 	// the variable as one name, so a list would match none. An alias needs server.allowedHosts.
-	env := append(d.commandEnv([]string{cfg.Domain(site)}, upstream), command.Env...)
+	env := append(d.commandEnv(cfg, []string{cfg.Domain(site)}, upstream), command.Env...)
 	// The version the shims pick, so a new one makes a new spec and restarts the server.
 	env = append(env, "FLOCK_NODE="+node)
 	if restart > 0 {

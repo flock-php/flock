@@ -59,6 +59,8 @@ type Kind struct {
 	Category    string
 	Description string
 	DefaultPort int
+	// Runtime packages put an executable on the project's PATH. They have no server or port.
+	Runtime bool
 	// Package is the service's name in the manifest ("" for ID).
 	Package string
 	// Line is the release line a version belongs to: "8.4" for MySQL 8.4.11. Versions of a line
@@ -318,7 +320,7 @@ func (m *Manager) entry(manifest *binaries.Manifest, k *Kind, cfg *config.Config
 			e.Update = offer.Installable() && newer(offer.Version, offer.Build, x.Version, build)
 		}
 		e.Yanked = yankReason(manifest, m.platform, k, x.Version, build)
-	} else {
+	} else if !k.Runtime {
 		e.Port = SuggestPort(cfg, k.ID, k.DefaultPort)
 	}
 	if entries, err := os.ReadDir(filepath.Join(m.root, "services", k.ID, "data")); err == nil {
@@ -535,7 +537,11 @@ func (m *Manager) Start(id, line string, port int) error {
 		return fmt.Errorf("%s %s build %d was withdrawn: %s", k.Name, offer.Version, offer.Build, offer.YankReason(offer.Build))
 	}
 	// The port belongs to the service, not to a line: it is chosen with the first install.
-	if isInstalled && current.Port != 0 {
+	if k.Runtime {
+		if port != 0 {
+			return fmt.Errorf("%w: %s does not listen on a port", ErrInvalid, k.Name)
+		}
+	} else if isInstalled && current.Port != 0 {
 		if port != 0 && port != current.Port {
 			return fmt.Errorf("%w: %s runs on port %d; change the port of the service itself (Settings → Services)", ErrInvalid, k.Name, current.Port)
 		}
@@ -548,8 +554,10 @@ func (m *Manager) Start(id, line string, port int) error {
 			return err
 		}
 	}
-	if err := CheckPort(cfg, id, port); err != nil {
-		return err
+	if !k.Runtime {
+		if err := CheckPort(cfg, id, port); err != nil {
+			return err
+		}
 	}
 
 	m.mu.Lock()
@@ -691,11 +699,13 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 
 	if activate {
 		err = m.mutate(func(cfg *config.Config) error {
-			if err := CheckPort(cfg, k.ID, port); err != nil {
-				return err
+			if !k.Runtime {
+				if err := CheckPort(cfg, k.ID, port); err != nil {
+					return err
+				}
+				cfg.Services.SetRunning(k.ID, true)
 			}
 			cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: offer.Build, Port: port})
-			cfg.Services.SetRunning(k.ID, true)
 			return nil
 		})
 		if err != nil {
@@ -795,11 +805,13 @@ func (m *Manager) use(cfg *config.Config, k *Kind, version string) {
 			}
 		}
 	}
-	if port == 0 {
-		port = SuggestPort(cfg, k.ID, k.DefaultPort)
+	if !k.Runtime {
+		if port == 0 {
+			port = SuggestPort(cfg, k.ID, k.DefaultPort)
+		}
+		cfg.Services.SetRunning(k.ID, true)
 	}
 	cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: buildOf(m.root, k.ID, version, cfg), Port: port})
-	cfg.Services.SetRunning(k.ID, true)
 }
 
 // Uninstall removes line of a service ("" for every line), and with deleteData its data too. When
@@ -863,6 +875,9 @@ func (m *Manager) Wait() { m.wg.Wait() }
 
 // Spec describes the server of installed service id on its configured port.
 func Spec(root string, k *Kind, x config.Extra) (supervisor.Spec, error) {
+	if k.Runtime {
+		return supervisor.Spec{}, fmt.Errorf("%s is a runtime, not a server", k.Name)
+	}
 	if !installed(root, k.ID, x.Version) {
 		return supervisor.Spec{}, fmt.Errorf("version %s is not installed", x.Version)
 	}

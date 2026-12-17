@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"flock/internal/api"
+	"flock/internal/catalog"
 	"flock/internal/config"
 	"flock/internal/sitetype"
 )
@@ -44,9 +45,8 @@ func fakeNpm(t *testing.T, root, mode string) {
 }
 
 // fakeBun stands in for the Bun executable on PATH, logging its command before starting the test server.
-func fakeBun(t *testing.T, root, mode string) {
+func fakeBun(t *testing.T, bin, mode string) {
 	t.Helper()
-	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -321,9 +321,10 @@ func TestANodeSiteStartsOnItsFirstRequest(t *testing.T) {
 func TestABunSiteStartsWithBunOnItsFirstRequest(t *testing.T) {
 	root, cfg := testRoot(t, func(c *config.Config) {
 		nodeApp(t, c)
+		c.Services.SetExtra("bun", config.Extra{Version: "1.3.0"})
 		writeFile(t, filepath.Join(c.Parked[0], "app", "bun.lock"), "")
 	})
-	fakeBun(t, root, "flock-test-server")
+	fakeBun(t, catalog.Dir(root, "bun", "1.3.0"), "flock-test-server")
 	client := startDaemon(t, root)
 
 	s := siteStatus(t, client, "app")
@@ -331,7 +332,7 @@ func TestABunSiteStartsWithBunOnItsFirstRequest(t *testing.T) {
 		t.Fatalf("Bun site has no dev server: %+v", s)
 	}
 	wantCommand := "bun run --bun dev --port " + strconv.Itoa(s.DevServer.Port)
-	if s.Type != config.TypeNode || s.DevServer.Command != wantCommand {
+	if s.Type != config.TypeNode || s.DevServer.Command != wantCommand || s.DevServer.Problem != "" {
 		t.Fatalf("Bun site command: %+v", s.DevServer)
 	}
 

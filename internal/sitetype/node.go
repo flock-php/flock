@@ -45,7 +45,7 @@ func (nodeType) Runs(dir string) string { return jsproject.RunScript(dir, "dev")
 func (nodeType) Requires() []Requirement { return nil }
 
 // Command is the project's dev script, told its port. Node.js projects use Flock's Node shims;
-// Bun projects use Bun from PATH.
+// Bun projects use the catalog runtime or an existing Bun on PATH.
 func (nodeType) Command(run Run) Command {
 	shell := jsproject.RunScript(run.Dir, "dev", "--port", strconv.Itoa(run.Port))
 	// next dev listens on every interface unless told otherwise: past the web server's local-only
@@ -59,7 +59,7 @@ func (nodeType) Command(run Run) Command {
 // Problem reports when a Bun project cannot start because Bun isn't installed on PATH.
 func (nodeType) Problem(run Run) string {
 	if jsproject.Manager(run.Dir) == jsproject.Bun && !jsproject.HasExecutable("bun", run.SearchPath) {
-		return "Bun isn't installed: install Bun and make sure `bun` is on PATH"
+		return "Bun isn't installed: run `flock services install bun` or put `bun` on PATH"
 	}
 	if DevScript(run.Dir) == "" {
 		return fmt.Sprintf("%s has no dev script in package.json for Flock to run", run.Name)
