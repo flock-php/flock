@@ -359,3 +359,51 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 		t.Errorf("again: %q", got)
 	}
 }
+
+func TestRemoveLogsExceptKeepsTheServedWorktreesAndOtherLogs(t *testing.T) {
+	root := t.TempDir()
+	m := NewManager(root)
+	for _, name := range []string{"worktree-auth.acme.log", "worktree-gone.acme.log", "web.log", "worktree-notes.txt"} {
+		write(t, filepath.Join(root, "log", name), "log\n")
+	}
+	if err := m.RemoveLogsExcept(map[string]bool{"auth.acme": true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, kept := range map[string]bool{"worktree-auth.acme.log": true, "worktree-gone.acme.log": false, "web.log": true, "worktree-notes.txt": true} {
+		if _, err := os.Stat(filepath.Join(root, "log", name)); (err == nil) != kept {
+			t.Errorf("%s: kept %v, want %v", name, err == nil, kept)
+		}
+	}
+	if err := NewManager(t.TempDir()).RemoveLogsExcept(nil); err != nil {
+		t.Errorf("no log folder yet: %v", err)
+	}
+
+	// A setup that logs under a name keeps its log: another worktree is served under it by now.
+	release := make(chan struct{})
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	m.Start("/code/acme-new", "gone.acme", func(ctx context.Context, log io.Writer, step func(string)) error {
+		close(started)
+		<-release
+		return nil
+	}, func(err error) { done <- err })
+	<-started
+	if err := m.RemoveLog("gone.acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveLogsExcept(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.LogPath("gone.acme")); err != nil {
+		t.Errorf("the log of a running setup was removed: %v", err)
+	}
+	close(release)
+	<-done
+	m.Forget("/code/acme-new")
+	if err := m.RemoveLog("gone.acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.LogPath("gone.acme")); !os.IsNotExist(err) {
+		t.Errorf("the log stayed once its setup was forgotten: %v", err)
+	}
+}
