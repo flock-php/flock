@@ -34,6 +34,9 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	milestoneState := "open"
 	releaseState := "open"
 	releaseSHA := "head"
+	mergedAt := "null"
+	mergeSHA := ""
+	expectedHead := "head"
 	outsideRange := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -58,10 +61,10 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 			if outsideRange {
 				notes += "\n" + commitLink(commitOld)
 			}
-			fmt.Fprintf(w, `{"number":134,"state":%q,"milestone":%s,"base":{"sha":%q,"ref":"main"},"body":%q}`, releaseState, existing, releaseSHA, notes)
+			fmt.Fprintf(w, `{"number":134,"state":%q,"merged_at":%s,"merge_commit_sha":%q,"milestone":%s,"base":{"sha":%q,"ref":"main"},"body":%q}`, releaseState, mergedAt, mergeSHA, existing, releaseSHA, notes)
 		case strings.Contains(r.URL.Path, "/compare/"):
-			if r.URL.Path != "/repos/o/r/compare/v1.0.0...head" {
-				t.Errorf("compare path = %s, want release PR base SHA", r.URL.Path)
+			if r.URL.Path != "/repos/o/r/compare/v1.0.0..."+expectedHead {
+				t.Errorf("compare path = %s, want endpoint %s", r.URL.Path, expectedHead)
 			}
 			if r.URL.Query().Get("page") == "2" {
 				fmt.Fprintf(w, `{"status":"ahead","commits":[{"sha":%q},{"sha":%q}]}`, commitB, mergeB)
@@ -113,10 +116,30 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	mustFailClosed("closed milestone", "not open")
 	milestoneState = "open"
 	releaseState = "closed"
-	mustFailClosed("closed release PR", "must be open and have a base commit")
+	mustFailClosed("closed release PR", "must be open or merged")
+	mergedAt = `"2026-01-01T00:00:00Z"`
+	mustFailClosed("merged release without merge SHA", "merge commit")
+	mergeSHA = "release-merge"
+	expectedHead = mergeSHA
+	writes = nil
+	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(writes, ","); got != "/repos/o/r/issues/134,/repos/o/r/issues/1" {
+		t.Fatalf("merged release writes = %s", got)
+	}
+	writes = nil
+	alreadySynced = true
+	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err != nil || len(writes) != 0 {
+		t.Fatalf("merged rerun error = %v, writes = %v", err, writes)
+	}
+	alreadySynced = false
+	mergedAt = "null"
+	mergeSHA = ""
+	expectedHead = "head"
 	releaseState = "open"
 	releaseSHA = ""
-	mustFailClosed("empty release base", "must be open and have a base commit")
+	mustFailClosed("empty release base", "base commit")
 	releaseSHA = "head"
 	outsideRange = true
 	mustFailClosed("commit outside release range", commitOld)
