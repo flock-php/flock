@@ -26,7 +26,8 @@ func TestValidCommandAcceptsOnlyWorkflowCommands(t *testing.T) {
 		{args: []string{"issue", "triage"}, want: true},
 		{args: []string{"issue", "assignment"}, want: true},
 		{args: []string{"issue"}, want: false},
-		{args: []string{"issue", "close"}, want: false},
+		{args: []string{"issue", "close"}, want: true},
+		{args: []string{"issue", "reopen"}, want: true},
 		{args: []string{"pr", "extra"}, want: false},
 		{args: nil, want: false},
 	}
