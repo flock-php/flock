@@ -73,16 +73,28 @@ func (s *state) collect(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read release PR #%d: %w", s.number, err)
 	}
-	if release.GetState() != "open" || release.GetBase().GetSHA() == "" {
-		return fmt.Errorf("release PR #%d must be open and have a base commit", s.number)
+	var head string
+	switch {
+	case release.GetState() == "open":
+		head = release.GetBase().GetSHA()
+		if head == "" {
+			return fmt.Errorf("release PR #%d must have a base commit", s.number)
+		}
+	case release.GetState() == "closed" && !release.GetMergedAt().IsZero():
+		head = release.GetMergeCommitSHA()
+		if head == "" {
+			return fmt.Errorf("merged release PR #%d must have a merge commit", s.number)
+		}
+	default:
+		return fmt.Errorf("release PR #%d must be open or merged", s.number)
 	}
 	s.observed.release = release
 	base, hashes, err := releaseNotes(release.GetBody(), s.owner, s.repo)
 	if err != nil {
 		return err
 	}
-	s.status("Release PR #%d: checking %d release-note commits against %q.", s.number, len(hashes), base+"..."+release.GetBase().GetSHA())
-	commits, err := releaseCommits(ctx, s.client, s.owner, s.repo, base, release.GetBase().GetSHA())
+	s.status("Release PR #%d: checking %d release-note commits against %q.", s.number, len(hashes), base+"..."+head)
+	commits, err := releaseCommits(ctx, s.client, s.owner, s.repo, base, head)
 	if err != nil {
 		return err
 	}
