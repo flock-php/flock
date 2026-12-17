@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:l="using:Flock.Tray"
+    xmlns:controls="using:Flock.Tray.Controls"
     xmlns:settings="using:Flock.Tray.Settings">
     <UserControl.Resources>
         <settings:BooleanVisibilityConverter x:Key="BooleanVisibilityConverter" /><settings:StringVisibilityConverter x:Key="StringVisibilityConverter" />
@@ -12,33 +13,39 @@
     <Grid>
         <Grid ColumnSpacing="16" Visibility="{Binding HasSites, Converter={StaticResource BooleanVisibilityConverter}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="328" /><ColumnDefinition Width="*" MinWidth="320" />
+                <!-- Reserve room for the detail fields, then let the list grow up to its usual width. -->
+                <ColumnDefinition Width="2*" MaxWidth="328" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="190" />
             </Grid.ColumnDefinitions>
             <Grid Grid.Column="0" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" /><RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <!-- A longer translation's buttons wrap: the column is narrower than they are together. -->
+                <controls:WrapPanel Spacing="8">
                     <Button x:Name="NewAppButton" Content="{l:Loc Key=Sites_NewApp}" Click="NewAppClicked"
                             ToolTipService.ToolTip="{l:Loc Key=Sites_NewAppTooltip}" />
                     <Button Content="{l:Loc Key=Sites_AddSite}" Click="AddSiteClicked" />
                     <Button Content="{l:Loc Key=Sites_AddProxy}" Click="AddProxyClicked"
                             ToolTipService.ToolTip="{l:Loc Key=Sites_AddProxyServerTooltip}" />
                     <ProgressRing x:Name="NewAppProgress" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center" />
-                </StackPanel>
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,14,8">
+                </controls:WrapPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
                     <StackPanel>
                     <ListView x:Name="SiteList" ItemsSource="{Binding Sites}" SelectionChanged="SiteSelectionChanged" SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid Padding="8" ColumnSpacing="8" Margin="{Binding ListMargin}">
+                                <Grid Padding="4,8" ColumnSpacing="8" RowSpacing="1" Margin="{Binding ListMargin}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="1">
-                                        <TextBlock Text="{Binding ListTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Domain}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="{Binding ListTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" TextTrimming="None" />
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Domain}" Style="{StaticResource CaptionTextBlockStyle}"
+                                               TextWrapping="Wrap" TextTrimming="None" />
                                     <!-- A problem shows as an icon, as on proxies; the detail says it in full. -->
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                         <FontIcon Glyph="&#xE7BA;" FontFamily="{StaticResource SymbolsFont}" FontSize="12"
@@ -97,7 +104,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
-            <ScrollViewer Grid.Column="1" x:Name="DetailScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+            <ScrollViewer Grid.Column="1" Grid.ColumnSpan="2" x:Name="DetailScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
                           HorizontalScrollBarVisibility="Disabled">
                 <!-- The selection's details: a site's, a worktree's or a proxy's (each shows itself when selected). -->
                 <Grid>
@@ -108,20 +115,21 @@
             </ScrollViewer>
         </Grid>
         <!-- No sites: only the empty state, centred in the whole pane. -->
-        <StackPanel Style="{StaticResource EmptyStateStyle}" Spacing="8"
+        <StackPanel Style="{StaticResource EmptyStateStyle}" MaxWidth="Infinity" Spacing="8"
                     Visibility="{Binding HasSites, Converter={StaticResource InverseBooleanVisibilityConverter}}">
             <FontIcon Glyph="&#xE774;" FontFamily="{StaticResource SymbolsFont}" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                       HorizontalAlignment="Center" />
             <TextBlock Text="{l:Loc Key=Sites_NoSites}" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock Text="{l:Loc Key=Sites_NoSitesDescription}" Style="{StaticResource CaptionTextBlockStyle}"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" HorizontalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,8,0,0">
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" HorizontalAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="372" />
+            <controls:WrapPanel Spacing="8" HorizontalAlignment="Center" Margin="0,8,0,0">
                 <Button Content="{l:Loc Key=Sites_AddSite}" Click="AddSiteClicked" Style="{StaticResource AccentButtonStyle}" />
                 <Button x:Name="EmptyNewAppButton" Content="{l:Loc Key=Sites_NewApp}" Click="NewAppClicked"
                         ToolTipService.ToolTip="{l:Loc Key=Sites_NewAppTooltip}" />
                 <Button Content="{l:Loc Key=Sites_AddProxy}" Click="AddProxyClicked" />
                 <ProgressRing x:Name="EmptyNewAppProgress" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center" />
-            </StackPanel>
+            </controls:WrapPanel>
         </StackPanel>
     </Grid>
 </UserControl>
