@@ -33,7 +33,7 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | `flock unpark [dir]` | Stop serving a parked directory (alias: `forget`) |
 | `flock link [name] [--php 8.4] [--secure] [--domain <domain>] [--worktrees=false]` | Serve the current directory as `<name>.test`, or as `--domain`; `--worktrees=false` [turns its worktrees off](worktrees.md#turning-worktrees-off-for-a-site) |
 | `flock unlink [name]` | Remove a linked site |
-| `flock sites` | List linked and parked sites, and proxies |
+| `flock sites [--linked]` | List linked and parked sites, and proxies; with `--linked`, only linked sites (alias: `links`) |
 | `flock type <php\|node\|rust\|go> [site]` | Serve a site as a PHP site, or as a Node.js, Rust or Go app, whose dev server Flock runs |
 | `flock proxy <name> <port\|host:port\|url> [--secure] [--command <cmd>] [--dir <dir>] [--stop-command <cmd>]` | Proxy `<name>.test` to a local service, e.g. a dashboard or a Docker container; with `--command`, Flock can start and stop its server |
 | `flock unproxy <name>` | Stop serving a proxy |
