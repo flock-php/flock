@@ -14,6 +14,7 @@ import (
 
 	"flock/internal/boost"
 	"flock/internal/fsutil"
+	"flock/internal/jsproject"
 	"flock/internal/share"
 )
 
@@ -317,22 +318,32 @@ func (j Job) laravelSteps(ctx context.Context, log io.Writer, step func(string))
 	if !exists(filepath.Join(j.Path, "artisan")) || !exists(filepath.Join(j.Path, "vendor")) {
 		return
 	}
-	try := func(name, command string, args ...string) {
+	try := func(name, command, executable string, args ...string) {
 		step(name)
-		if err := j.run(ctx, log, j.Flock, append([]string{"exec"}, args...)...); err != nil {
+		if err := j.run(ctx, log, executable, args...); err != nil {
 			fmt.Fprintf(log, "`%s` failed (%v): run it in the worktree yourself\n", command, err)
 		}
 	}
 	if info, err := os.Lstat(filepath.Join(j.Site, "public", "storage")); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		if _, err := os.Lstat(filepath.Join(j.Path, "public", "storage")); err != nil {
-			try(StepLink, "php artisan storage:link", "php", "artisan", "storage:link")
+			try(StepLink, "php artisan storage:link", j.Flock, "exec", "php", "artisan", "storage:link")
 		}
 	}
 	if boost.Uses(j.Path) && exists(filepath.Join(j.Path, "vendor", "laravel", "boost")) {
-		try(StepBoost, "php artisan boost:update", "php", "artisan", "boost:update", "--no-interaction")
+		try(StepBoost, "php artisan boost:update", j.Flock, "exec", "php", "artisan", "boost:update", "--no-interaction")
 	}
 	if j.Settings.Build && share.UsesVite(j.Path) && !exists(share.Manifest(j.Path)) {
-		try(StepBuild, "npm run build", "npm", "run", "build")
+		if tool := jsproject.Manager(j.Path); tool == jsproject.Bun {
+			path, err := j.lookPath(tool)
+			if err != nil {
+				step(StepBuild)
+				fmt.Fprintln(log, "bun isn't installed: run `bun run --bun build` in the worktree yourself")
+			} else {
+				try(StepBuild, "bun run --bun build", path, "run", "--bun", "build")
+			}
+		} else {
+			try(StepBuild, "npm run build", j.Flock, "exec", "npm", "run", "build")
+		}
 	}
 }
 

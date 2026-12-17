@@ -28,6 +28,7 @@ import (
 	"flock/internal/frankenphp"
 	"flock/internal/golang"
 	"flock/internal/hosts"
+	"flock/internal/jsproject"
 	"flock/internal/mail"
 	"flock/internal/node"
 	"flock/internal/paths"
@@ -466,6 +467,11 @@ func (d *daemon) projectFiles() string {
 	find := config.SitesByName(sites)
 	for _, site := range sites {
 		fmt.Fprintf(&b, "site %s %s reverb=%t\n", site.Name, site.Path, reverb.Installed(site.Path))
+		// A lockfile change picks the command. Installing or removing Bun also
+		// invalidates the startup problem cached for the site on reload.
+		if site.Kind() == config.TypeNode && jsproject.Manager(site.Path) == jsproject.Bun {
+			fmt.Fprintf(&b, "runtime=bun available=%t\n", jsproject.HasExecutable(jsproject.Bun, d.projectPath(cfg)))
+		}
 		for _, file := range project.Files(site.Path) {
 			if seen[file] {
 				continue
@@ -1001,7 +1007,7 @@ func (d *daemon) reload() error {
 
 	if d.catalog != nil {
 		for _, k := range d.catalog.Kinds() {
-			if x, ok := cfg.Services.Extra(k.ID); ok && cfg.Services.Running(k.ID) {
+			if x, ok := cfg.Services.Extra(k.ID); ok && !k.Runtime && cfg.Services.Running(k.ID) {
 				spec, err := catalog.Spec(d.root, k, x)
 				start(k.ID, x.Port, spec, err)
 			}
@@ -1245,7 +1251,7 @@ func (d *daemon) Status() api.Status {
 		}
 		if d.catalog != nil {
 			for _, k := range d.catalog.Kinds() {
-				if x, ok := d.cfg.Services.Extra(k.ID); ok {
+				if x, ok := d.cfg.Services.Extra(k.ID); ok && !k.Runtime {
 					st.Extras = append(st.Extras, api.ExtraStatus{ID: k.ID, Name: k.Name, Version: x.Version, Port: x.Port,
 						Enabled: d.cfg.Services.Running(k.ID), Up: d.procUp(k.ID)})
 				}
@@ -1345,11 +1351,14 @@ func (d *daemon) Services() []api.Service {
 			s := api.Service{ID: k.ID, Name: k.Name, Category: k.Category, Description: k.Description, Log: k.ID}
 			s.Available, s.Unavailable = d.catalog.Available(k)
 			if x, ok := cfg.Services.Extra(k.ID); ok {
-				s.Version, s.Port, s.Installed, s.Stoppable = x.Version, x.Port, true, true
-				s.Enabled, s.Running, s.Problem = cfg.Services.Running(k.ID), d.procUp(k.ID), problems[k.ID]
-				s.Env = k.Env(x.Port)
-				if k.URL != nil {
-					s.URL = k.URL(x.Port)
+				s.Version, s.Installed = x.Version, true
+				if !k.Runtime {
+					s.Port, s.Stoppable = x.Port, true
+					s.Enabled, s.Running, s.Problem = cfg.Services.Running(k.ID), d.procUp(k.ID), problems[k.ID]
+					s.Env = k.Env(x.Port)
+					if k.URL != nil {
+						s.URL = k.URL(x.Port)
+					}
 				}
 			} else {
 				s.Port = k.DefaultPort

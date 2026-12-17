@@ -9,8 +9,8 @@ type DevServer interface {
 	Type
 	// App is what an app of the type is called: "Node.js app", "Laravel for Go app".
 	App() string
-	// Runs names the dev server's command, without its arguments: "npm run dev".
-	Runs() string
+	// Runs names the dev server's command, without its arguments, for the project in dir.
+	Runs(dir string) string
 	// Requires is what has to be installed for the dev server to start, none for a type that
 	// needs nothing of Flock's. The daemon installs what is missing (`flock <key> install` tries
 	// again).
@@ -35,10 +35,11 @@ type Builder interface {
 
 // Run is a site's dev server as the daemon is about to run it.
 type Run struct {
-	Name   string // the site's
-	Dir    string // the project's folder
-	Port   int    // the loopback port the server is to listen on
-	Origin string // the URL the site is served at
+	Name       string // the site's
+	Dir        string // the project's folder
+	Port       int    // the loopback port the server is to listen on
+	Origin     string // the URL the site is served at
+	SearchPath string // PATH the daemon gives the project's commands
 }
 
 // Command is what runs a dev server.

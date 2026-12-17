@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"flock/internal/api"
+	"flock/internal/catalog"
 	"flock/internal/config"
 	"flock/internal/sitetype"
 )
@@ -39,6 +40,21 @@ func fakeNpm(t *testing.T, root, mode string) {
 	}
 	script := "#!/bin/sh\necho npm \"$@\"\nexec \"" + os.Args[0] + "\" " + mode + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeBun stands in for the Bun executable on PATH, logging its command before starting the test server.
+func fakeBun(t *testing.T, bin, mode string) {
+	t.Helper()
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, script := "bun", "#!/bin/sh\necho bun \"$@\"\nexec \""+os.Args[0]+"\" "+mode+"\n"
+	if runtime.GOOS == "windows" {
+		name, script = "bun.cmd", "@echo bun %*\r\n@\""+os.Args[0]+"\" "+mode+"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -299,6 +315,47 @@ func TestANodeSiteStartsOnItsFirstRequest(t *testing.T) {
 	}
 	if log := readLog(t, root, "node-app"); !strings.Contains(log, "npm run dev -- --port "+strconv.Itoa(port)) {
 		t.Fatalf("npm didn't get the port:\n%s", log)
+	}
+}
+
+func TestABunSiteStartsWithBunOnItsFirstRequest(t *testing.T) {
+	root, cfg := testRoot(t, func(c *config.Config) {
+		nodeApp(t, c)
+		c.Services.SetExtra("bun", config.Extra{Version: "1.3.0"})
+		writeFile(t, filepath.Join(c.Parked[0], "app", "bun.lock"), "")
+	})
+	fakeBun(t, catalog.Dir(root, "bun", "1.3.0"), "flock-test-server")
+	client := startDaemon(t, root)
+
+	s := siteStatus(t, client, "app")
+	if s.DevServer == nil {
+		t.Fatalf("Bun site has no dev server: %+v", s)
+	}
+	wantCommand := "bun run --bun dev --port " + strconv.Itoa(s.DevServer.Port)
+	if s.Type != config.TypeNode || s.DevServer.Command != wantCommand || s.DevServer.Problem != "" {
+		t.Fatalf("Bun site command: %+v", s.DevServer)
+	}
+
+	code, page, body := getPage(t, cfg, "app.test")
+	if code != http.StatusServiceUnavailable || page != "node-starting" || !strings.Contains(body, "Starting the dev server") {
+		t.Fatalf("first request: %d %q\n%s", code, page, body)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		code, _, body = getPage(t, cfg, "app.test")
+		if code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Bun dev server didn't answer: %d\n%s\nlog:\n%s", code, body, readLog(t, root, "node-app"))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if body != "dev server for app.test" {
+		t.Fatalf("got %q", body)
+	}
+	if log := readLog(t, root, "node-app"); !strings.Contains(log, wantCommand) {
+		t.Fatalf("Bun didn't get the dev script and port:\n%s", log)
 	}
 }
 

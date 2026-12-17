@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"flock/internal/jsproject"
 	"flock/internal/rust"
 )
 
@@ -17,7 +18,7 @@ const laravelDev = "laravel dev"
 // their dev server, and the Laravel CLI it is.
 type laravelApp struct{}
 
-func (laravelApp) Runs() string { return laravelDev }
+func (laravelApp) Runs(string) string { return laravelDev }
 
 // laravelCLI is the Laravel CLI as a requirement. It is Flock's own (see package rust).
 var laravelCLI = Requirement{Name: "the Laravel CLI", Package: rust.CLI, Has: func(root, _ string) bool {
@@ -39,6 +40,9 @@ func (laravelApp) ExitHint(dir string) string { return nodeModulesHint(dir) }
 // nodeModulesHint says that the project's Node.js packages aren't installed, "" when they are.
 func nodeModulesHint(dir string) string {
 	if _, err := os.Stat(filepath.Join(dir, "node_modules")); err != nil {
+		if jsproject.Manager(dir) == jsproject.Bun {
+			return "node_modules is missing: run bun install in the project"
+		}
 		return "node_modules is missing: run npm install in the project"
 	}
 	return ""

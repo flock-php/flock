@@ -62,7 +62,7 @@ See [Per-project versions](project-versions.md).
 
 A Next.js, Nuxt, Vite, Astro or SvelteKit app is a site of its own, like a PHP project. A project with a `package.json` that has a `dev` script, and nothing of PHP's (no `composer.json`, `artisan` or `index.php`), is a Node.js app: in a project folder it's served as one right away. A Laravel app with Vite stays a PHP site.
 
-Flock runs the app's dev server for you. The first visit to `http://my-app.test` starts `npm run dev` in the project with the project's Node.js version, and shows a page that switches to the app once it answers. The dev server gets a port of its own (as `--port` and `PORT`), the same one every time while it's free, so nothing in the project needs to name a port. After 30 minutes without visits it stops again, until the next one: a tab with the app open keeps it running, since hot reload keeps a connection open.
+Flock runs the app's dev server for you. The first visit to `http://my-app.test` starts `npm run dev` in the project with the project's Node.js version, and shows a page that switches to the app once it answers. When the project's lockfile selects Bun (`bun.lock` or `bun.lockb`), Flock instead starts `bun run --bun dev`; use `flock services install bun` when the catalog offers a build for your platform, or make `bun` available on PATH. The dev server gets a port of its own (as `--port` and `PORT`), the same one every time while it's free, so nothing in the project needs to name a port. After 30 minutes without visits it stops again, until the next one: a tab with the app open keeps it running, since hot reload keeps a connection open.
 
 :::app
 In **Settings → Sites**, a Node.js app's **Type** is **Node.js**. Change it there to serve a project the other way. Its **Dev server** section shows whether it runs, with **Start**, **Stop** and **Restart**, and the dev server's output below.
@@ -76,7 +76,7 @@ flock logs my-app        # the dev server's output
 ```
 :::
 
-If the dev server stops, the page says why, for example that `node_modules` is missing (run `npm install` in the project).
+If the dev server stops, the page says why, for example that `node_modules` is missing (run `npm install` in the project, or `bun install` for a Bun project).
 
 Flock tells Vite the app's domain and its subdomains, so Vite answers them; for an extra domain (an alias), add it to `server.allowedHosts` in the Vite config. Next.js's dev server only listens on your own computer, not the network, and may block its hot reload from a domain other than `localhost`; allow it in `next.config` with `allowedDevOrigins: ['my-app.test', '*.my-app.test']`. Server-side requests to other `.test` sites over HTTPS work too: Node.js trusts Flock's certificates.
 

@@ -318,6 +318,32 @@ func TestALaravelWorktreeGetsKeysOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestInstallJSKeepsExistingLockfilePriorityOverBun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake package managers use sh")
+	}
+	for lock, tool := range map[string]string{"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn"} {
+		t.Run(tool, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "package.json"), "{}")
+			write(t, filepath.Join(dir, lock), "")
+			write(t, filepath.Join(dir, "bun.lock"), "")
+			for _, name := range []string{tool, "bun"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho "+name+" \"$@\" > called\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			job := Job{Path: dir, BinDirs: []string{dir}}
+			if err := job.installJS(context.Background(), io.Discard, func(string) {}); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(t, filepath.Join(dir, "called")); got != tool+" install\n" {
+				t.Fatalf("unexpected install command: %q", got)
+			}
+		})
+	}
+}
+
 func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake flock is sh")
@@ -357,5 +383,24 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 	job.laravelSteps(context.Background(), &bytes.Buffer{}, func(string) {})
 	if got := read(t, calls); got != "exec php artisan boost:update --no-interaction\n" {
 		t.Errorf("again: %q", got)
+	}
+
+	// A Bun lockfile makes the worktree use Bun for its Vite build too.
+	write(t, filepath.Join(wt, "bun.lock"), "")
+	_ = os.Remove(filepath.Join(wt, "public", "build", "manifest.json"))
+	bunCalls, bunBin := filepath.Join(t.TempDir(), "bun-calls"), t.TempDir()
+	write(t, filepath.Join(bunBin, "bun"), "#!/bin/sh\necho \"$*\" >> "+bunCalls+"\n")
+	if err := os.Chmod(filepath.Join(bunBin, "bun"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	job.BinDirs = []string{bunBin}
+	job.Settings.Build = true
+	_ = os.Remove(calls)
+	job.laravelSteps(context.Background(), &bytes.Buffer{}, func(string) {})
+	if got := read(t, calls); got != "exec php artisan boost:update --no-interaction\n" {
+		t.Errorf("Bun build made unexpected Flock calls: %q", got)
+	}
+	if got := read(t, bunCalls); got != "run --bun build\n" {
+		t.Errorf("Bun build command = %q, want %q", got, "run --bun build\n")
 	}
 }

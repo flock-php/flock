@@ -110,7 +110,7 @@ func newLinkCommand() *cobra.Command {
 			cmd.Printf("linked %s → %s://%s\n", cwd, scheme, s.cfg.Domain(site))
 			stored, _ := s.cfg.FindSite(site.Name)
 			if dev, ok := sitetype.Dev(stored.Kind()); ok {
-				cmd.Printf("%s is a %s: Flock starts its dev server (%s) on the first visit\n", site.Name, dev.App(), dev.Runs())
+				cmd.Printf("%s is a %s: Flock starts its dev server (%s) on the first visit\n", site.Name, dev.App(), dev.Runs(stored.Path))
 			} else if r := project.RootFor(&site); r.State != "" {
 				printRoot(cmd, site.Name, site.Path, r)
 			}

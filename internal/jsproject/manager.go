@@ -1,0 +1,62 @@
+// Package jsproject picks the JavaScript package manager recorded by a project's lockfile.
+package jsproject
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+const (
+	NPM = "npm"
+	Bun = "bun"
+)
+
+var lockfiles = []struct{ name, manager string }{
+	{"package-lock.json", NPM}, {"bun.lock", Bun}, {"bun.lockb", Bun},
+}
+
+// Manager selects the runtime for scripts. Worktree dependency installation
+// has its own lockfile precedence, including pnpm and Yarn.
+func Manager(dir string) string {
+	for _, lock := range lockfiles {
+		if _, err := os.Stat(filepath.Join(dir, lock.name)); err == nil {
+			return lock.manager
+		}
+	}
+	return NPM
+}
+
+// HasExecutable reports whether tool can be found on path, the PATH value given to a project.
+func HasExecutable(tool, path string) bool {
+	names := []string{tool}
+	if runtime.GOOS == "windows" {
+		names = append(names, tool+".com", tool+".exe", tool+".bat", tool+".cmd")
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" {
+			continue
+		}
+		for _, name := range names {
+			info, err := os.Stat(filepath.Join(dir, name))
+			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RunScript returns the shell command that runs a project's package.json script with its selected
+// runtime. Bun projects use Bun for the script and for tools whose shebang names Node.
+func RunScript(dir, script string, args ...string) string {
+	if Manager(dir) == Bun {
+		return strings.Join(append([]string{"bun", "run", "--bun", script}, args...), " ")
+	}
+	command := "npm run " + script
+	if len(args) > 0 {
+		command += " -- " + strings.Join(args, " ")
+	}
+	return command
+}

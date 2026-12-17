@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -58,9 +59,11 @@ func TestIntegrationInstallAndRun(t *testing.T) {
 				t.Logf("%s %s: newest %q", k.Name, l.ID, l.Latest)
 			}
 
-			port := freePort(t)
+			port := 0
 			if k.ID == "rabbitmq" {
 				port = rabbitmqFreePort(t)
+			} else if !k.Runtime {
+				port = freePort(t)
 			}
 			if ok, why := m.Available(k); !ok {
 				t.Skip(why)
@@ -75,6 +78,14 @@ func TestIntegrationInstallAndRun(t *testing.T) {
 				t.Fatalf("install failed: %s\n%s", e.Job.Error, tail(string(log), 4000))
 			}
 			t.Logf("installed %s %s", k.Name, e.Installed)
+			if k.Runtime {
+				path := filepath.Join(Dir(root, k.ID, e.Installed), exe(runtime.GOOS, k.ID))
+				out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+				if err != nil || strings.TrimSpace(string(out)) != e.Installed {
+					t.Fatalf("%s --version: %s (%v)", k.ID, out, err)
+				}
+				return
+			}
 
 			spec, err := Spec(root, k, config.Extra{Version: e.Installed, Port: port})
 			if err != nil {

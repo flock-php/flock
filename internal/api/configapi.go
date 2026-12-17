@@ -602,7 +602,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			case "dumps":
 				cfg.Dumps = on
 			default:
-				if _, ok := cfg.Services.Extra(id); !ok {
+				if x, ok := cfg.Services.Extra(id); !ok || x.Port == 0 {
 					return invalid("%s cannot be started or stopped", id)
 				}
 				cfg.Services.SetRunning(id, on)
@@ -634,6 +634,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 				}
 			}
 			if x, ok := cfg.Services.Extra(id); ok {
+				if x.Port == 0 {
+					return invalid("%s does not listen on a port", id)
+				}
 				x.Port = body.Port
 				cfg.Services.SetExtra(id, x)
 				return nil

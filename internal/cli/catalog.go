@@ -27,7 +27,7 @@ func newServicesCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "services",
-		Short: "List, install, update and remove PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis (macOS and Linux), RabbitMQ, Meilisearch, Typesense and RustFS",
+		Short: "List, install, update and remove PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis (macOS and Linux), RabbitMQ, Meilisearch, Typesense, RustFS and Bun",
 		Long: `Lists the services and their versions. With --json, for scripts: every service with
 whether it is installed and running, its port, and the .env settings that connect a
 Laravel app to it (env).`,
@@ -159,7 +159,7 @@ Laravel app to it (env).`,
 			e, _ := c.Find(args[0])
 			cmd.Printf("%s %s uninstalled\n", cmp.Or(e.Name, args[0]), line)
 			if e.Installed != "" {
-				cmd.Printf("%s %s runs on port %d\n", e.Name, e.Installed, e.Port)
+				printActive(cmd.OutOrStdout(), e)
 			}
 			return nil
 		},
@@ -185,7 +185,7 @@ Laravel app to it (env).`,
 				return err
 			}
 			e, _ := c.Find(args[0])
-			cmd.Printf("%s %s runs on port %d\n", e.Name, e.Installed, e.Port)
+			printActive(cmd.OutOrStdout(), e)
 			return nil
 		},
 	}
@@ -343,6 +343,14 @@ func printLines(out io.Writer, root string, e catalog.Entry) {
 	_ = tw.Flush()
 }
 
+func printActive(out io.Writer, e catalog.Entry) {
+	if e.Port == 0 {
+		fmt.Fprintf(out, "%s %s is active\n", e.Name, e.Installed)
+	} else {
+		fmt.Fprintf(out, "%s %s runs on port %d\n", e.Name, e.Installed, e.Port)
+	}
+}
+
 func printCatalog(out io.Writer, pg postgres.Versions, c api.Catalog) {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "SERVICE\tSTATE\tVERSIONS")
@@ -355,7 +363,10 @@ func printCatalog(out io.Writer, pg postgres.Versions, c api.Catalog) {
 		case e.Job != nil && e.Job.State == "running":
 			state = "installing…"
 		case e.Installed != "":
-			state = fmt.Sprintf("%s on port %d", e.Installed, e.Port)
+			state = e.Installed
+			if e.Port != 0 {
+				state += fmt.Sprintf(" on port %d", e.Port)
+			}
 			if e.Update {
 				state += fmt.Sprintf(" (%s available)", e.Latest)
 			}
@@ -427,11 +438,15 @@ func installCatalogService(ctx context.Context, s *state, id, line string, port 
 			p.clear()
 			for _, l := range e.Lines {
 				if l.ID == line && l.Installed && !l.Active {
-					fmt.Fprintf(out, "%s %s installed next to %s, which keeps running; switch with `flock services use %s %s`\n", e.Name, l.Version, e.Installed, id, line)
+					fmt.Fprintf(out, "%s %s installed next to %s, which stays active; switch with `flock services use %s %s`\n", e.Name, l.Version, e.Installed, id, line)
 					return nil
 				}
 			}
-			fmt.Fprintf(out, "%s %s on 127.0.0.1:%d\n", e.Name, e.Installed, e.Port)
+			if e.Port == 0 {
+				printActive(out, e)
+			} else {
+				fmt.Fprintf(out, "%s %s on 127.0.0.1:%d\n", e.Name, e.Installed, e.Port)
+			}
 			return nil
 		case e.Job.State == "failed":
 			p.clear()

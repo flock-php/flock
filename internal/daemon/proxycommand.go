@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"flock/internal/api"
+	"flock/internal/catalog"
 	"flock/internal/config"
 	"flock/internal/envutil"
 	"flock/internal/node"
@@ -79,19 +80,31 @@ func proxyCommandStatus(p config.Proxy) *api.ProxyCommand {
 	return &api.ProxyCommand{Command: p.Command, Dir: p.Dir, StopCommand: p.StopCommand, State: api.ProxyStopped, Log: proxyProcess(p.Name)}
 }
 
+// projectBinDirs gives site commands and worktree setup the same managed tools.
+func (d *daemon) projectBinDirs(cfg *config.Config) []string {
+	dirs := []string{filepath.Join(d.root, "bin")}
+	if x, ok := cfg.Services.Extra("bun"); ok && filepath.IsLocal(x.Version) &&
+		filepath.Base(x.Version) == x.Version && !strings.ContainsAny(x.Version, ":;") {
+		dirs = append(dirs, catalog.Dir(d.root, "bun", x.Version))
+	}
+	return append(dirs, node.GlobalBin(node.CurrentGlobalDir(d.root)))
+}
+
+func (d *daemon) projectPath(cfg *config.Config) string {
+	return strings.Join(append(d.projectBinDirs(cfg), os.Getenv("PATH")), string(os.PathListSeparator))
+}
+
 // commandEnv is the environment Flock runs a server's command with: its shims and the default
 // Node.js version's global packages first on PATH (so the project's PHP and Node.js are used),
 // PORT when the server is expected on a port of this machine, the domains for Vite's allowed hosts
 // (it refuses other Host headers; ".app.test" allows app.test and its subdomains), and Flock's CA
 // for Node.js's HTTPS requests to other sites.
-func (d *daemon) commandEnv(domains []string, upstream string) []string {
-	path := strings.Join([]string{filepath.Join(d.root, "bin"), node.GlobalBin(node.CurrentGlobalDir(d.root)), os.Getenv("PATH")},
-		string(os.PathListSeparator))
+func (d *daemon) commandEnv(cfg *config.Config, domains []string, upstream string) []string {
 	hosts := make([]string, len(domains))
 	for i, domain := range domains {
 		hosts[i] = "." + domain
 	}
-	env := []string{"PATH=" + path, "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=" + strings.Join(hosts, ",")}
+	env := []string{"PATH=" + d.projectPath(cfg), "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=" + strings.Join(hosts, ",")}
 	if u, err := url.Parse(upstream); err == nil && u.Port() != "" && isLoopback(u.Hostname()) {
 		env = append(env, "PORT="+u.Port())
 	}
@@ -111,7 +124,7 @@ func exists(path string) bool {
 func (d *daemon) proxySpec(cfg *config.Config, p config.Proxy) supervisor.Spec {
 	return supervisor.Spec{
 		Name: proxyProcess(p.Name), Shell: p.Command, Dir: p.Dir, Tree: true,
-		Env:     d.commandEnv([]string{cfg.ProxyDomain(p)}, p.Upstream),
+		Env:     d.commandEnv(cfg, []string{cfg.ProxyDomain(p)}, p.Upstream),
 		LogFile: filepath.Join(d.root, "log", proxyProcess(p.Name)+".log"),
 	}
 }
@@ -250,7 +263,7 @@ func (d *daemon) runCommand(cfg *config.Config, p config.Proxy, command string) 
 	defer cancel()
 	cmd := supervisor.ShellCommand(command)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = p.Dir, log, log
-	cmd.Env = envutil.Merge(os.Environ(), d.commandEnv([]string{cfg.ProxyDomain(p)}, p.Upstream))
+	cmd.Env = envutil.Merge(os.Environ(), d.commandEnv(cfg, []string{cfg.ProxyDomain(p)}, p.Upstream))
 	supervisor.Configure(cmd)
 
 	fmt.Fprintf(log, "\n[flock] %s $ %s\n", time.Now().Format(time.RFC3339), command)
