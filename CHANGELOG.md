@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.4.0](https://github.com/flock-php/flock/compare/v1.3.0...v1.4.0) (2026-12-17)
+
+
+### Features
+
+* create apps from built-in templates as a daemon job with progress, replacing apps.conf ([42c01fc](https://github.com/flock-php/flock/commit/42c01fc50d484e03590cdd21a5c110be9d5aed0e))
+* create new project based on templates ([ff8f883](https://github.com/flock-php/flock/commit/ff8f883d7a154a127982a3ed265c19387d980f55))
+* **services:** RabbitMQ ([c01360d](https://github.com/flock-php/flock/commit/c01360d500d664e0e476ef734f767b1d2a6913d8))
+* **services:** RabbitMQ ([d9b4c3a](https://github.com/flock-php/flock/commit/d9b4c3a9e2c59044d3697def1964ca6157ecb67a))
+* the apps turn a site's worktrees off and on, and the API calls the setting worktrees ([b04f5f1](https://github.com/flock-php/flock/commit/b04f5f1b392b00c03a4edd39ec5276c1b547c25a))
+* **worktrees:** add per-site --no-worktrees option ([be902b1](https://github.com/flock-php/flock/commit/be902b128ddcc5ac69aa959a4234568c8725731b))
+* **worktrees:** add per-site --worktrees option ([b5710ab](https://github.com/flock-php/flock/commit/b5710ab540283c1ef8f1fed864c3037a3eafdc7d))
+* **worktrees:** switch to --worktrees flag and address review findings ([697cfc4](https://github.com/flock-php/flock/commit/697cfc4f89a046d7f02f4992180ead2bed0129e5))
+
+
+### Bug Fixes
+
+* a kept worktree that is deleted is forgotten right away, and syncing them no longer looks every site up again ([dfe080e](https://github.com/flock-php/flock/commit/dfe080ede88fce5c3aa48f5614d79d50f5a313fc))
+* accept the cancellation of an app's creation in the CLI instead of reporting it as failed ([1b43fa1](https://github.com/flock-php/flock/commit/1b43fa1f32836d242614fc51b24d3761239a3d70))
+* **certs:** create a new ca when the tld changes ([0476594](https://github.com/flock-php/flock/commit/0476594debdb2117375cb60163cb6a49bf4819e0))
+* **certs:** include the macOS system roots keychain in the PHP trust bundle ([a147fbf](https://github.com/flock-php/flock/commit/a147fbfbb1f59e5772543faef3788b0d5472a02a))
+* **certs:** keep PHP's trust bundle when the macOS trust settings can't be read ([4166a27](https://github.com/flock-php/flock/commit/4166a27a3a5b07a9272bc30227ec39fec336b019))
+* **certs:** replace PHP's trust bundle in one step ([3ce34ef](https://github.com/flock-php/flock/commit/3ce34ef4d1e2c36145572e98a3c3df15d842d89b))
+* Flock starts at login only when its app is set to launch then ([4628a9d](https://github.com/flock-php/flock/commit/4628a9dfad17de2ed19ae72097c3faedaf5531a1))
+* keep the Linux progress dialog usable and isolate the toolchain test from the machine ([29d038c](https://github.com/flock-php/flock/commit/29d038c2c3fe9eab65cb7eab4202ec6676184b5b))
+* **lang:** give the changed sign-in texts new keys, as their meaning changed ([c74048e](https://github.com/flock-php/flock/commit/c74048eb3510c5a959f784ced936664ed1ddfe3a))
+* **macos:** the Node pane keeps its padding when a row has many buttons ([e88c730](https://github.com/flock-php/flock/commit/e88c7301cc89bb0bd99a05a0cd9c592d35682432))
+* **macos:** the Node pane keeps its padding when a row has many buttons ([d94a87f](https://github.com/flock-php/flock/commit/d94a87fd5ef18501152b2b47fe243d162b6e50d0))
+* **macos:** the PHP pane keeps its padding in Czech and Spanish ([b500c39](https://github.com/flock-php/flock/commit/b500c39d4e08cdc70e3718519a43e556a5adeb5e))
+* **postgres:** create clusters of 17 and later with the builtin C.UTF-8 locale ([7aae6a6](https://github.com/flock-php/flock/commit/7aae6a6249afff86310149f3e930dd866b75ae64))
+* **postgres:** create clusters of 17 and later with the builtin C.UTF-8 locale ([33dfb78](https://github.com/flock-php/flock/commit/33dfb780667a614c84cf5b55b72a35fc03b2b28f))
+* preserve worktree opt-out on relink ([529aaff](https://github.com/flock-php/flock/commit/529aaffdc511d648f5162586669155a568f8d266))
+* quitting Flock leaves nothing running, also after a login or restart ([04ca1a7](https://github.com/flock-php/flock/commit/04ca1a774a452af6b5afd641c3279b71d50926f2)), closes [#246](https://github.com/flock-php/flock/issues/246) [#247](https://github.com/flock-php/flock/issues/247)
+* quitting Flock stops everything, and "Launch at login" decides what starts ([a6a9fdf](https://github.com/flock-php/flock/commit/a6a9fdfe7eb7453a965ce38c0d1cf17787b25234))
+* refuse archive entries written through links or linking outside the archive ([6f3461f](https://github.com/flock-php/flock/commit/6f3461fdb142db22fc44078183402f29f360b618))
+* the macOS app finds the daemon's agent where it moved, and setup no longer says the daemon starts at login ([0ee4113](https://github.com/flock-php/flock/commit/0ee411323b29beeacc1bd4477efeb16ecbdabfa0))
+
+
+### Performance
+
+* **daemon:** stop rediscovering every site for each worktree site ([41ad739](https://github.com/flock-php/flock/commit/41ad739f84779a50ea2d8784d228da43b449b8a3))
+
+
+### Style
+
+* format the Linux app's login switch ([a36543e](https://github.com/flock-php/flock/commit/a36543e9ad9f41662897b9b0b301749f0a366fa2))
+
 ## [1.3.0](https://github.com/flock-php/flock/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
