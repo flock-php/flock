@@ -2,6 +2,9 @@ package catalog
 
 import (
 	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +31,7 @@ func Kinds(goos string) []*Kind {
 		mongodb(goos),
 		valkey(goos),
 		redis(goos),
+		rabbitmq(goos),
 		meilisearch(goos),
 		typesense(goos),
 		rustfs(goos),
@@ -318,6 +322,167 @@ func CLI(root, id, version string) string {
 }
 
 // ---------------------------------------------------------------------------------------------
+// RabbitMQ: RabbitMQ's own release with the Erlang it runs on, put together by Flock.
+
+// RabbitMQ's user (its default, which may only log in from this machine).
+const (
+	RabbitMQUser     = "guest"
+	RabbitMQPassword = "guest"
+)
+
+// RabbitMQ listens on more than its AMQP port: the management UI, the port its command-line tools
+// reach the node on, and Erlang's port mapper (epmd), which gets a port of its own so it never
+// meets another Erlang's on 4369. With the default port they are 15672, 25672 and 25673.
+func rabbitmqManagementPort(port int) int { return port + 10000 }
+func rabbitmqDistPort(port int) int       { return port + 20000 }
+func rabbitmqEpmdPort(port int) int       { return port + 20001 }
+
+func rabbitmq(goos string) *Kind {
+	script := func(name string) string {
+		if goos == "windows" {
+			return filepath.Join("bin", name+".bat")
+		}
+		return filepath.Join("bin", name)
+	}
+	return &Kind{
+		ID: "rabbitmq", Name: "RabbitMQ", Category: "Cache & Queue", DefaultPort: 5672, Line: majorMinor,
+		Description: "The message broker for your queues, with a management UI in the browser. User \"" + RabbitMQUser + "\", password \"" + RabbitMQPassword + "\".",
+		// The settings of vladimir-yuldashev/laravel-queue-rabbitmq, the usual RabbitMQ queue driver.
+		Env: func(port int) string {
+			return fmt.Sprintf("QUEUE_CONNECTION=rabbitmq\nRABBITMQ_HOST=127.0.0.1\nRABBITMQ_PORT=%d\nRABBITMQ_USER=%s\nRABBITMQ_PASSWORD=%s\nRABBITMQ_VHOST=/",
+				port, RabbitMQUser, RabbitMQPassword)
+		},
+		URL:     func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", rabbitmqManagementPort(port)) },
+		Prepare: needs(script("rabbitmq-server"), script("rabbitmqctl"), "erlang"),
+		Spec: func(p Paths, port int) (supervisor.Spec, error) {
+			if rabbitmqEpmdPort(port) > 65535 {
+				return supervisor.Spec{}, fmt.Errorf("RabbitMQ also listens on the ports %d, %d and %d above its own: choose one up to %d",
+					10000, 20000, 20001, 65535-20001)
+			}
+			env, err := rabbitmqEnv(goos, p, port)
+			if err != nil {
+				return supervisor.Spec{}, err
+			}
+			ctl := filepath.Join(p.Dir, script("rabbitmqctl"))
+			return supervisor.Spec{
+				Path: filepath.Join(p.Dir, script("rabbitmq-server")),
+				Env:  env,
+				Dir:  p.Data,
+				// The launcher (sh, cmd) starts Erlang, which holds the ports.
+				Tree:       true,
+				StopSignal: syscall.SIGTERM,
+				Stop:       func() error { return rabbitmqStop(goos, p, ctl, env) },
+			}, nil
+		},
+	}
+}
+
+// rabbitmqConfTemplate is the rabbitmq.conf Flock writes into a new RabbitMQ data directory.
+const rabbitmqConfTemplate = `# Settings for this RabbitMQ data directory (https://www.rabbitmq.com/docs/configure). Flock
+# reads this file when it starts RabbitMQ and never overwrites it. Restart Flock (flock restart)
+# after changing it.
+#
+# Flock sets the addresses, the ports and where the log goes itself (conf.d/90-flock.conf), so
+# those are ignored here.
+
+# vm_memory_high_watermark.relative = 0.4
+`
+
+// rabbitmqEnv prepares a line's data directory and returns the environment its node and its
+// command-line tools run with. Everything the node writes stays in the data directory, and
+// everything it listens on is on 127.0.0.1.
+func rabbitmqEnv(goos string, p Paths, port int) ([]string, error) {
+	confd := filepath.Join(p.Data, "conf.d")
+	if err := os.MkdirAll(confd, 0o700); err != nil {
+		return nil, err
+	}
+	conf := filepath.Join(p.Data, "rabbitmq.conf")
+	if err := writeNew(conf, rabbitmqConfTemplate); err != nil {
+		return nil, err
+	}
+	// Read after rabbitmq.conf, so Flock's settings win. The log goes to the output Flock keeps
+	// as the service's log.
+	managed := fmt.Sprintf("# Written by Flock every time it starts RabbitMQ. Your own settings go in ../rabbitmq.conf.\n"+
+		"listeners.tcp.default = 127.0.0.1:%d\nmanagement.tcp.ip = 127.0.0.1\nmanagement.tcp.port = %d\n"+
+		"log.console = true\nlog.console.use_colors = off\nlog.file = false\n", port, rabbitmqManagementPort(port))
+	if err := os.WriteFile(filepath.Join(confd, "90-flock.conf"), []byte(managed), 0o600); err != nil {
+		return nil, err
+	}
+	// The management UI is on from the start; rabbitmq-plugins adds to this file.
+	plugins := filepath.Join(p.Data, "enabled_plugins")
+	if err := writeNew(plugins, "[rabbitmq_management].\n"); err != nil {
+		return nil, err
+	}
+	cookie, err := rabbitmqCookie(p.Data)
+	if err != nil {
+		return nil, err
+	}
+	// Erlang's own port (which the command-line tools talk to the node through) on 127.0.0.1
+	// only, behind a secret of this data directory. These are split at spaces: no paths here.
+	erl := "-setcookie " + cookie + " -kernel inet_dist_use_interface {127,0,0,1}"
+	env := []string{
+		"RABBITMQ_NODENAME=flock@localhost",
+		fmt.Sprintf("RABBITMQ_DIST_PORT=%d", rabbitmqDistPort(port)),
+		"RABBITMQ_MNESIA_BASE=" + filepath.Join(p.Data, "mnesia"),
+		"RABBITMQ_LOG_BASE=" + filepath.Join(p.Data, "log"),
+		"RABBITMQ_CONFIG_FILE=" + conf,
+		"RABBITMQ_CONFIG_FILES=" + confd,
+		"RABBITMQ_ENABLED_PLUGINS_FILE=" + plugins,
+		"RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=" + erl,
+		"RABBITMQ_CTL_ERL_ARGS=" + erl,
+		"ERL_EPMD_ADDRESS=127.0.0.1",
+		fmt.Sprintf("ERL_EPMD_PORT=%d", rabbitmqEpmdPort(port)),
+	}
+	if goos == "windows" {
+		// Where anything not named above would go (instead of %APPDATA%\RabbitMQ).
+		env = append(env, "RABBITMQ_BASE="+p.Data)
+	} else {
+		// Erlang writes a cookie of its own into the home folder when there is none.
+		env = append(env, "HOME="+p.Data)
+	}
+	return env, nil
+}
+
+// rabbitmqCookie returns the secret a data directory's node and its command-line tools share,
+// made up the first time.
+func rabbitmqCookie(data string) (string, error) {
+	path := filepath.Join(data, "cookie")
+	if raw, err := os.ReadFile(path); err == nil {
+		if cookie := strings.TrimSpace(string(raw)); cookie != "" {
+			return cookie, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	random := make([]byte, 20)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	cookie := hex.EncodeToString(random)
+	return cookie, os.WriteFile(path, []byte(cookie+"\n"), 0o600)
+}
+
+// rabbitmqStop asks the node to shut down and waits until it has. Erlang's port mapper outlives
+// the node, so it is stopped after it (on Windows it goes with the node's process tree).
+func rabbitmqStop(goos string, p Paths, ctl string, env []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ctl, "shutdown")
+	cmd.Env, cmd.Dir = append(os.Environ(), env...), p.Data
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("rabbitmqctl shutdown: %v: %s", err, lastLine(string(out)))
+	}
+	if goos != "windows" {
+		if epmd, _ := filepath.Glob(filepath.Join(p.Dir, "erlang", "erts-*", "bin", "epmd")); len(epmd) == 1 {
+			kill := exec.CommandContext(ctx, epmd[0], "-kill")
+			kill.Env = cmd.Env
+			_ = kill.Run() // it refuses while a node is registered: then it is still needed
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------------------------
 // Meilisearch: the single binary from its GitHub releases.
 
 func meilisearch(goos string) *Kind {
@@ -421,6 +586,25 @@ func needs(files ...string) func(dir string) error {
 		}
 		return nil
 	}
+}
+
+// writeNew writes a file that doesn't exist yet. An existing one, edited or not, is left as it is.
+func writeNew(path, content string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	_, err = f.WriteString(content)
+	return errors.Join(err, f.Close())
+}
+
+// lastLine is the last line of a command's output, for an error message.
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // trim removes parts of an install Flock doesn't need (tests, docs, headers).

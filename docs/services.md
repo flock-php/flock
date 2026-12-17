@@ -12,6 +12,7 @@ Flock installs databases, caches, search engines and object storage as native pr
 | MongoDB | Database | 27017 | 9.0, 8.0, 7.0 |
 | Valkey | Cache & queue | 6379 | 9.1 |
 | Redis | Cache & queue | 6379 | 8.10, 8.4, 7.4, 7.2 (macOS only; on Windows and Linux use Valkey) |
+| RabbitMQ | Cache & queue | 5672 | 4.4 |
 | Meilisearch | Search | 7700 | 1.x |
 | Typesense | Search | 8108 | 30, 29 (macOS and Linux) |
 | RustFS | Storage | 9000 | 1.x |
@@ -134,6 +135,21 @@ REDIS_PORT=6379
 ```
 
 `redis-cli` and `valkey-cli` are on your PATH. `redis-cli` talks to Redis when it is installed, else to Valkey. When neither is installed, it offers to install Valkey and start it.
+
+### RabbitMQ
+
+The settings of the [vladimir-yuldashev/laravel-queue-rabbitmq](https://github.com/vyuldashev/laravel-queue-rabbitmq) queue driver. The user `guest` can only log in from your own machine.
+
+```bash
+QUEUE_CONNECTION=rabbitmq
+RABBITMQ_HOST=127.0.0.1
+RABBITMQ_PORT=5672
+RABBITMQ_USER=guest
+RABBITMQ_PASSWORD=guest
+RABBITMQ_VHOST=/
+```
+
+RabbitMQ includes a management UI in the browser, 10000 above its port (http://127.0.0.1:15672, user `guest`, password `guest`). It also uses two more ports on your machine for its own command-line tools, 20000 and 20001 above its port (25672 and 25673). Your own settings go in `rabbitmq.conf` in its data folder; Flock sets the addresses and ports itself.
 
 ### Meilisearch
 

@@ -389,7 +389,7 @@ func TestLines(t *testing.T) {
 
 // examples are a version of each service, for the specs.
 var examples = map[string]string{"mysql": "9.7.2", "mariadb": "11.8.9", "mongodb": "8.0.34", "valkey": "9.1.2", "redis": "8.4.7",
-	"meilisearch": "1.55.0", "typesense": "30.2", "rustfs": "1.0.2", "bun": "1.3.0"}
+	"rabbitmq": "4.4.2", "meilisearch": "1.55.0", "typesense": "30.2", "rustfs": "1.0.2", "bun": "1.3.0"}
 
 func TestKinds(t *testing.T) {
 	for _, goos := range []string{"darwin", "windows", "linux"} {
@@ -436,6 +436,14 @@ func TestSpecsBindToLocalhost(t *testing.T) {
 				t.Fatalf("%s: %v", k.ID, err)
 			}
 			args := strings.Join(spec.Args, " ")
+			if k.ID == "rabbitmq" {
+				// It is told through a configuration file in its data, not through arguments.
+				conf, err := os.ReadFile(filepath.Join(p.Data, "conf.d", "90-flock.conf"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				args = string(conf)
+			}
 			if !strings.Contains(args, "127.0.0.1") || !strings.Contains(args, "4567") || !strings.HasPrefix(spec.Path, p.Dir) {
 				t.Errorf("%s: %s %s", k.ID, spec.Path, args)
 			}
@@ -448,6 +456,79 @@ func TestSpecsBindToLocalhost(t *testing.T) {
 					t.Errorf("valkey on Windows: %s %s", spec.Path, args)
 				}
 			}
+		}
+	}
+}
+
+func TestRabbitMQ(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Application Support")
+	for _, goos := range []string{"darwin", "windows"} {
+		var k *Kind
+		for _, x := range Kinds(goos) {
+			if x.ID == "rabbitmq" {
+				k = x
+			}
+		}
+		p := PathsOf(root, k, examples[k.ID])
+		if err := os.MkdirAll(p.Data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := k.Spec(p, 5672)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := strings.Join(spec.Env, "\n")
+		// Everything it listens on is on this machine only: AMQP and the management UI (the
+		// configuration), Erlang's own port and its port mapper (the environment).
+		conf, _ := os.ReadFile(filepath.Join(p.Data, "conf.d", "90-flock.conf"))
+		for _, want := range []string{"listeners.tcp.default = 127.0.0.1:5672", "management.tcp.ip = 127.0.0.1", "management.tcp.port = 15672"} {
+			if !strings.Contains(string(conf), want) {
+				t.Errorf("%s: no %q in %s", goos, want, conf)
+			}
+		}
+		for _, want := range []string{"inet_dist_use_interface {127,0,0,1}", "RABBITMQ_DIST_PORT=25672", "ERL_EPMD_ADDRESS=127.0.0.1", "ERL_EPMD_PORT=25673",
+			"RABBITMQ_MNESIA_BASE=" + filepath.Join(p.Data, "mnesia"), "RABBITMQ_CONFIG_FILE=" + filepath.Join(p.Data, "rabbitmq.conf")} {
+			if !strings.Contains(env, want) {
+				t.Errorf("%s: no %q in the environment:\n%s", goos, want, env)
+			}
+		}
+		// Arguments for Erlang are split at spaces, and Flock's root has one.
+		for _, e := range spec.Env {
+			if strings.HasSuffix(strings.SplitN(e, "=", 2)[0], "_ERL_ARGS") && strings.Contains(e, p.Root) {
+				t.Errorf("%s: a path in %s", goos, e)
+			}
+		}
+		if spec.Stop == nil || !spec.Tree {
+			t.Errorf("%s: the node is behind a launcher and outlived by epmd: it needs Stop and Tree", goos)
+		}
+		wantPath := filepath.Join(p.Dir, "bin", "rabbitmq-server")
+		if goos == "windows" {
+			wantPath += ".bat"
+		}
+		if spec.Path != wantPath {
+			t.Errorf("%s: runs %s", goos, spec.Path)
+		}
+
+		// The same again: the secret stays, or the tools couldn't reach a running node; and the
+		// user's own settings are never overwritten.
+		if err := os.WriteFile(filepath.Join(p.Data, "rabbitmq.conf"), []byte("heartbeat = 30\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		again, err := k.Spec(p, 5672)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(again.Env, "\n") != env {
+			t.Errorf("%s: the environment changed between starts", goos)
+		}
+		if own, _ := os.ReadFile(filepath.Join(p.Data, "rabbitmq.conf")); string(own) != "heartbeat = 30\n" {
+			t.Errorf("%s: rabbitmq.conf was overwritten: %s", goos, own)
+		}
+		if _, err := k.Spec(p, 50000); err == nil {
+			t.Errorf("%s: port 50000 leaves no room for the ports above it", goos)
+		}
+		if got := k.URL(5672); got != "http://127.0.0.1:15672" {
+			t.Errorf("URL %s", got)
 		}
 	}
 }

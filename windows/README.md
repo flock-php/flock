@@ -64,6 +64,7 @@ SHA-256 against a signed list — nothing is built on the machine:
 | MySQL, MongoDB (`flock services install <id> [line]`) | the official builds | the official zips (Flock drops the debug symbols) |
 | MariaDB | built by Flock | the official zip |
 | Meilisearch, RustFS | the official binaries | the official binaries |
+| RabbitMQ (`flock services install rabbitmq`) | RabbitMQ's own release, with an Erlang built by Flock | RabbitMQ's own release, with Erlang's own Windows build (needs the Visual C++ runtime, as PHP does) |
 | Typesense | the official build | not available (no Windows build) |
 | Node.js | the official builds | the official builds |
 
