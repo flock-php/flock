@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"flock/internal/api"
+	"flock/internal/project"
 	"flock/internal/reverb"
 )
 
@@ -47,8 +48,9 @@ needs the REVERB_HOST, REVERB_PORT and REVERB_SCHEME lines ` + "`flock reverb`" 
 			if err != nil {
 				return err
 			}
-			if on && !reverb.Installed(site.Path) {
-				return errors.New("Laravel Reverb isn't installed in " + site.Path + " — run `php artisan install:broadcasting --reverb` first")
+			appDir := project.AppDir(&site)
+			if on && !reverb.Installed(appDir) {
+				return errors.New("Laravel Reverb isn't installed in " + appDir + " — run `php artisan install:broadcasting --reverb` first")
 			}
 			s.cfg.SetReverb(&site, on)
 			if err := s.cfg.Upsert(site); err != nil {

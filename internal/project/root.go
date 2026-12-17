@@ -114,6 +114,21 @@ func DetectRoot(dir string) string {
 	return "."
 }
 
+// AppDir is the folder of a site's Laravel app: the site's own folder when it has an artisan
+// file, else the parent of its document root when that has one (e.g. root "backend/public" ->
+// "backend"), else the site's own folder.
+func AppDir(site *config.Site) string {
+	if exists(filepath.Join(site.Path, "artisan")) {
+		return site.Path
+	}
+	if r := RootFor(site); r.Rel != "." && r.Dir != "" {
+		if parent := filepath.Dir(r.Dir); exists(filepath.Join(parent, "artisan")) {
+			return parent
+		}
+	}
+	return site.Path
+}
+
 // RootFiles are the paths whose changes can change the document root of a site, or whether it
 // can be served from it (for watching): the index.php of each of RootDirs, composer.json, and the
 // index files of the project folder and of the root in use.

@@ -205,3 +205,39 @@ func TestPinSiteRootLiftsTheMachineRootAndUnpinRemovesIt(t *testing.T) {
 		t.Fatalf("unpin removes only root=: %q", got)
 	}
 }
+
+func TestAppDirFindsLaravelInSiteOrDocumentRootParent(t *testing.T) {
+	// Plain site without artisan falls back to site.Path.
+	plain := t.TempDir()
+	if got := AppDir(&config.Site{Path: plain}); got != plain {
+		t.Errorf("plain: got %q, want %q", got, plain)
+	}
+
+	// Laravel at the site's own folder.
+	rootApp := t.TempDir()
+	write(t, filepath.Join(rootApp, "artisan"), "")
+	write(t, filepath.Join(rootApp, "public", "index.php"), "<?php\n")
+	if got := AppDir(&config.Site{Path: rootApp}); got != rootApp {
+		t.Errorf("root app: got %q, want %q", got, rootApp)
+	}
+
+	// Laravel in a subfolder served via isolated site.Root.
+	mono := t.TempDir()
+	write(t, filepath.Join(mono, "backend", "artisan"), "")
+	write(t, filepath.Join(mono, "backend", "public", "index.php"), "<?php\n")
+	want := filepath.Join(mono, "backend")
+	if got := AppDir(&config.Site{Path: mono, Root: "backend/public"}); got != want {
+		t.Errorf("isolated root: got %q, want %q", got, want)
+	}
+
+	// Laravel in a subfolder served via .flockrc root=.
+	write(t, filepath.Join(mono, RC), "root=backend/public\n")
+	if got := AppDir(&config.Site{Path: mono}); got != want {
+		t.Errorf(".flockrc root: got %q, want %q", got, want)
+	}
+
+	// Invalid root falls back to site.Path.
+	if got := AppDir(&config.Site{Path: mono, Root: "../outside"}); got != mono {
+		t.Errorf("invalid root: got %q, want %q", got, mono)
+	}
+}

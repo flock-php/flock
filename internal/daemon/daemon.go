@@ -465,7 +465,8 @@ func (d *daemon) projectFiles() string {
 	sites := cfg.AllSites()
 	find := config.SitesByName(sites)
 	for _, site := range sites {
-		fmt.Fprintf(&b, "site %s %s reverb=%t\n", site.Name, site.Path, reverb.Installed(site.Path))
+		appDir := project.AppDir(&site)
+		fmt.Fprintf(&b, "site %s %s app=%s reverb=%t\n", site.Name, site.Path, appDir, reverb.Installed(appDir))
 		for _, file := range project.Files(site.Path) {
 			if seen[file] {
 				continue
@@ -720,7 +721,7 @@ func (d *daemon) reload() error {
 			NodeShadowed: nodeVersion.Shadowed, Domains: []api.SiteDomain{},
 		}
 		status.Server, status.Worker, status.OctaneAvailable = config.ServerFastCGI, site.Worker, frankenphp.HasOctane(site.Path)
-		status.ReverbAvailable = reverb.Installed(site.Path)
+		status.ReverbAvailable = reverb.Installed(project.AppDir(&site))
 		if site.FrankenPHP() {
 			status.Server = config.ServerFrankenPHP
 		}
