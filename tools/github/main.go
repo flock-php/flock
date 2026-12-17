@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if !validCommand(os.Args[1:]) {
-		fail(errors.New("usage: github pr | pr-review | issue triage|assignment | merge | release-sync <pr-number> <milestone-number>"))
+		fail(errors.New("usage: github pr | pr-review | issue triage|assignment | merge | release-sync <pr-number> <milestone-name>"))
 	}
 	owner, repo, err := parseRepository(os.Getenv("GITHUB_REPOSITORY"))
 	if err != nil {
@@ -80,19 +80,18 @@ func validCommand(args []string) bool {
 	return len(args) == 2 && args[0] == "issue" && (args[1] == "triage" || args[1] == "assignment")
 }
 
-func releaseSyncArguments(args []string) (int, int, error) {
+func releaseSyncArguments(args []string) (int, string, error) {
 	if len(args) != 2 {
-		return 0, 0, errors.New("release-sync requires a PR number and milestone number")
+		return 0, "", errors.New("release-sync requires a PR number and milestone name")
 	}
 	number, err := strconv.Atoi(args[0])
 	if err != nil || number < 1 {
-		return 0, 0, errors.New("release PR number must be a positive integer")
+		return 0, "", errors.New("release PR number must be a positive integer")
 	}
-	milestone, err := strconv.Atoi(args[1])
-	if err != nil || milestone < 1 {
-		return 0, 0, errors.New("milestone number must be a positive integer")
+	if strings.TrimSpace(args[1]) == "" {
+		return 0, "", errors.New("milestone name must not be empty")
 	}
-	return number, milestone, nil
+	return number, args[1], nil
 }
 
 func newGitHubClient(baseURL, token string) (*github.Client, error) {

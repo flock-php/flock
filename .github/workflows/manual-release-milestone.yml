@@ -8,7 +8,7 @@ on:
                 required: true
                 type: string
             milestone:
-                description: Target milestone number
+                description: Target milestone name (exact title)
                 required: true
                 type: string
 

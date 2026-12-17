@@ -45,7 +45,11 @@ type change struct {
 // other milestone entries. A PR is a match when a release-note commit belongs to it
 // and the PR changes a runtime path. Milestone writes are skipped when already applied.
 // After those writes succeed, Run returns an error if any release-note commit has no merged PR.
-func Run(ctx context.Context, client *github.Client, owner, repo string, number, milestone int, out io.Writer) error {
+func Run(ctx context.Context, client *github.Client, owner, repo string, number int, milestoneName string, out io.Writer) error {
+	milestone, err := findMilestone(ctx, client, owner, repo, milestoneName)
+	if err != nil {
+		return err
+	}
 	current := &state{client: client, owner: owner, repo: repo, number: number, milestone: milestone, out: out}
 	current.status("Checking release PR #%d for milestone #%d.", number, milestone)
 	if err := current.collect(ctx); err != nil {
@@ -53,6 +57,33 @@ func Run(ctx context.Context, client *github.Client, owner, repo string, number,
 	}
 	current.plan()
 	return current.apply(ctx)
+}
+
+func findMilestone(ctx context.Context, client *github.Client, owner, repo, name string) (int, error) {
+	opts := &github.MilestoneListOptions{State: "open", ListOptions: github.ListOptions{PerPage: 100}}
+	var number int
+	for {
+		milestones, response, err := client.Issues.ListMilestones(ctx, owner, repo, opts)
+		if err != nil {
+			return 0, fmt.Errorf("list open milestones: %w", err)
+		}
+		for _, milestone := range milestones {
+			if milestone.GetTitle() == name {
+				if number != 0 || milestone.GetNumber() < 1 {
+					return 0, fmt.Errorf("invalid or duplicate open milestone %q", name)
+				}
+				number = milestone.GetNumber()
+			}
+		}
+		if response.NextPage == 0 {
+			break
+		}
+		opts.Page = response.NextPage
+	}
+	if number == 0 {
+		return 0, fmt.Errorf("open milestone %q not found", name)
+	}
+	return number, nil
 }
 
 func (s *state) status(format string, args ...any) {
