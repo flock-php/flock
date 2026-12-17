@@ -492,11 +492,22 @@ func Apply(cfg Config) error {
 		return err
 	}
 	previous := currentCerts.Swap(source)
-	if cfg.Wake != nil {
-		currentWake.Store(&cfg.Wake)
+	var wake *WakeFunc
+	if callback := cfg.Wake; callback != nil {
+		wake = &callback
 	}
-	if err := caddy.Load(json, true); err != nil {
+	previousWake := currentWake.Swap(wake)
+	// Custom directives can load files whose contents aren't in the adapted JSON.
+	forceReload := false
+	for _, site := range cfg.Sites {
+		if site.Handlers != "" {
+			forceReload = true
+			break
+		}
+	}
+	if err := caddy.Load(json, forceReload); err != nil {
 		currentCerts.Store(previous)
+		currentWake.Store(previousWake)
 		return err
 	}
 	return nil
@@ -504,5 +515,10 @@ func Apply(cfg Config) error {
 
 // Stop shuts the web server down.
 func Stop() error {
-	return caddy.Stop()
+	if err := caddy.Stop(); err != nil {
+		return err
+	}
+	currentWake.Store(nil)
+	currentCerts.Store(nil)
+	return nil
 }

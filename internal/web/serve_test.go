@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"flock/internal/certs"
+
+	"github.com/caddyserver/caddy/v2"
 )
 
 // The ports freePort has returned.
@@ -169,15 +171,47 @@ route {
 	}
 }
 
+func TestApplyKeepsUnchangedServersAndReleasesReplacedLogs(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{
+		StorageDir: filepath.Join(dir, "caddy"),
+		LogFile:    filepath.Join(dir, "web.log"),
+		HTTPPort:   freePort(t),
+		HTTPSPort:  freePort(t),
+		Bind:       "127.0.0.1",
+		TLD:        "test",
+	}
+	if err := Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Stop() })
+	first := caddy.ActiveContext()
+	released := false
+	first.OnCancel(func() { released = true })
+	if err := Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if caddy.ActiveContext().Context != first.Context || released {
+		t.Fatal("an unchanged config replaced the running servers")
+	}
+	oldLog := cfg.LogFile
+	cfg.LogFile = filepath.Join(dir, "new.log")
+	if err := Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !released {
+		t.Fatal("a changed config did not run the previous config's cleanup callbacks")
+	}
+	// Windows refuses to remove the file while the old writer still owns it.
+	if err := os.Remove(oldLog); err != nil {
+		t.Fatalf("release previous log: %v", err)
+	}
+}
+
 // TestServesEveryDepthAliasAndCatchAllOverTrustedHTTPS runs the embedded Caddy and makes real
 // TLS handshakes, verifying the certificates against the Flock CA alone.
 func TestServesEveryDepthAliasAndCatchAllOverTrustedHTTPS(t *testing.T) {
-	// Not t.TempDir: Caddy keeps its log open after Stop, and Windows can't delete open files.
-	dir, err := os.MkdirTemp("", "flock-web-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := t.TempDir()
 	// php_fastcgi only proxies when the front controller exists; without it file_server answers 404.
 	if err := os.WriteFile(filepath.Join(dir, "index.php"), []byte("<?php\n"), 0o644); err != nil {
 		t.Fatal(err)
