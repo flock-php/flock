@@ -27,6 +27,58 @@ func commitLink(hash string) string {
 	return "([" + hash[:7] + "](https://github.com/o/r/commit/" + hash + "))"
 }
 
+func TestFindMilestone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		first   string
+		second  string
+		want    int
+		wantErr string
+	}{
+		{name: "later page", first: `[{"number":1,"title":"other"}]`, second: `[{"number":2,"title":"release"}]`, want: 2},
+		{name: "missing", first: `[]`, second: `[]`, wantErr: "not found"},
+		{name: "exact case", first: `[{"number":1,"title":"Release"}]`, second: `[]`, wantErr: "not found"},
+		{name: "duplicate", first: `[{"number":1,"title":"release"}]`, second: `[{"number":2,"title":"release"}]`, wantErr: "duplicate"},
+		{name: "invalid number", first: `[{"title":"release"}]`, second: `[]`, wantErr: "invalid"},
+		{name: "API error", first: `[]`, wantErr: "list open milestones"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/repos/o/r/milestones" || r.URL.Query().Get("state") != "open" || r.URL.Query().Get("per_page") != "100" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+					http.Error(w, "unexpected request", http.StatusBadRequest)
+					return
+				}
+				if r.URL.Query().Get("page") == "2" {
+					if tc.name == "API error" {
+						http.Error(w, "failed", http.StatusInternalServerError)
+						return
+					}
+					fmt.Fprint(w, tc.second)
+					return
+				}
+				w.Header().Set("Link", `<http://example.com/?page=2>; rel="next"`)
+				fmt.Fprint(w, tc.first)
+			}))
+			defer server.Close()
+			base := server.URL + "/"
+			client, err := github.NewClient(github.WithURLs(&base, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := findMilestone(context.Background(), client, "o", "r", "release")
+			if got != tc.want || (tc.wantErr == "" && err != nil) || (tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr))) {
+				t.Fatalf("findMilestone() = %d, %v; want %d, error containing %q", got, err, tc.want, tc.wantErr)
+			}
+			if tc.wantErr != "" {
+				if err := Run(context.Background(), client, "o", "r", 134, "release", nil); err == nil {
+					t.Fatal("Run accepted failed milestone lookup")
+				}
+			}
+		})
+	}
+}
+
 func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	var writes []string
 	failFiles := false
@@ -47,6 +99,8 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 			}
 			writes = append(writes, r.URL.Path)
 			fmt.Fprint(w, `{}`)
+		case r.URL.Path == "/repos/o/r/milestones":
+			fmt.Fprint(w, `[{"number":2,"title":"release"}]`)
 		case r.URL.Path == "/repos/o/r/milestones/2":
 			fmt.Fprintf(w, `{"number":2,"state":%q}`, milestoneState)
 		case r.URL.Path == "/repos/o/r/pulls/134":
@@ -101,7 +155,7 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	mustFailClosed := func(name, want string) {
 		t.Helper()
 		writes = nil
-		err := Run(context.Background(), client, "o", "r", 134, 2, &output)
+		err := Run(context.Background(), client, "o", "r", 134, "release", &output)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: error = %v, want %q", name, err, want)
 		}
@@ -123,7 +177,7 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	outsideRange = false
 	failFiles = true
 	output.Reset()
-	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err == nil {
+	if err := Run(context.Background(), client, "o", "r", 134, "release", &output); err == nil {
 		t.Fatal("expected file listing failure")
 	}
 	if len(writes) != 0 {
@@ -133,7 +187,7 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 		t.Fatalf("missing commit match before file listing failed; output = %q", output.String())
 	}
 	failFiles = false
-	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err != nil {
+	if err := Run(context.Background(), client, "o", "r", 134, "release", &output); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(writes, ","); got != "/repos/o/r/issues/134,/repos/o/r/issues/1" {
@@ -144,7 +198,7 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	}
 	writes = nil
 	alreadySynced = true
-	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err != nil {
+	if err := Run(context.Background(), client, "o", "r", 134, "release", &output); err != nil {
 		t.Fatal(err)
 	}
 	if len(writes) != 0 {
@@ -242,6 +296,8 @@ func TestRunAssignsGeneratedCommitDespiteSubjectURL(t *testing.T) {
 		case r.Method == "PATCH":
 			writes = append(writes, r.URL.Path)
 			fmt.Fprint(w, `{}`)
+		case r.URL.Path == "/repos/o/r/milestones":
+			fmt.Fprint(w, `[{"number":2,"title":"release"}]`)
 		case r.URL.Path == "/repos/o/r/milestones/2":
 			fmt.Fprint(w, `{"number":2,"state":"open"}`)
 		case r.URL.Path == "/repos/o/r/pulls/134":
@@ -266,7 +322,7 @@ func TestRunAssignsGeneratedCommitDespiteSubjectURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(context.Background(), client, "o", "r", 134, 2, &bytes.Buffer{}); err != nil {
+	if err := Run(context.Background(), client, "o", "r", 134, "release", &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(writes, ","); got != "/repos/o/r/issues/134,/repos/o/r/issues/1" {
@@ -283,6 +339,8 @@ func TestRunReturnsUnmatchedAfterWritesAndSkipsRepeatWrites(t *testing.T) {
 		case r.Method == "PATCH":
 			writes = append(writes, r.URL.Path)
 			fmt.Fprint(w, `{}`)
+		case r.URL.Path == "/repos/o/r/milestones":
+			fmt.Fprint(w, `[{"number":2,"title":"release"}]`)
 		case r.URL.Path == "/repos/o/r/milestones/2":
 			fmt.Fprint(w, `{"number":2,"state":"open"}`)
 		case r.URL.Path == "/repos/o/r/pulls/134":
@@ -323,7 +381,7 @@ func TestRunReturnsUnmatchedAfterWritesAndSkipsRepeatWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	err = Run(context.Background(), client, "o", "r", 134, 2, &output)
+	err = Run(context.Background(), client, "o", "r", 134, "release", &output)
 	if err == nil || !strings.Contains(err.Error(), commitOld) || !strings.Contains(err.Error(), commitOld2) {
 		t.Fatalf("error = %v, want both unmatched commits", err)
 	}
@@ -336,7 +394,7 @@ func TestRunReturnsUnmatchedAfterWritesAndSkipsRepeatWrites(t *testing.T) {
 	writes = nil
 	synced = true
 	output.Reset()
-	err = Run(context.Background(), client, "o", "r", 134, 2, &output)
+	err = Run(context.Background(), client, "o", "r", 134, "release", &output)
 	if err == nil || !strings.Contains(err.Error(), commitOld) || !strings.Contains(err.Error(), commitOld2) {
 		t.Fatalf("rerun error = %v, want both unmatched commits", err)
 	}
