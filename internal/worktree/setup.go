@@ -353,15 +353,14 @@ func (j Job) installJS(ctx context.Context, log io.Writer, step func(string)) er
 	if !exists(filepath.Join(j.Path, "package.json")) {
 		return nil
 	}
-	lock, tool := jsproject.Lockfile(j.Path)
-	// Worktrees already support installing dependencies with pnpm and Yarn.
-	// Keep that separate from choosing a runtime for dev and build scripts.
-	if lock == "" {
-		switch {
-		case exists(filepath.Join(j.Path, "pnpm-lock.yaml")):
-			lock, tool = "pnpm-lock.yaml", "pnpm"
-		case exists(filepath.Join(j.Path, "yarn.lock")):
-			lock, tool = "yarn.lock", "yarn"
+	managers := []struct{ lock, tool string }{
+		{"package-lock.json", "npm"}, {"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"},
+	}
+	lock, tool := "", "npm"
+	for _, m := range managers {
+		if exists(filepath.Join(j.Path, m.lock)) {
+			lock, tool = m.lock, m.tool
+			break
 		}
 	}
 	modules := exists(filepath.Join(j.Path, "node_modules"))

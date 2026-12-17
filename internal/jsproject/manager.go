@@ -17,22 +17,15 @@ var lockfiles = []struct{ name, manager string }{
 	{"package-lock.json", NPM}, {"bun.lock", Bun}, {"bun.lockb", Bun},
 }
 
-// Lockfile returns the name and package manager indicated by dir's lockfile. When a project has
-// conflicting lockfiles, the first in lockfiles wins, matching worktree setup. Without a lockfile,
-// it returns an empty name and npm.
-func Lockfile(dir string) (name, manager string) {
+// Manager selects the runtime for scripts. Worktree dependency installation
+// has its own lockfile precedence, including pnpm and Yarn.
+func Manager(dir string) string {
 	for _, lock := range lockfiles {
 		if _, err := os.Stat(filepath.Join(dir, lock.name)); err == nil {
-			return lock.name, lock.manager
+			return lock.manager
 		}
 	}
-	return "", NPM
-}
-
-// Manager returns the package manager indicated by dir's lockfile, or npm when it has none.
-func Manager(dir string) string {
-	_, manager := Lockfile(dir)
-	return manager
+	return NPM
 }
 
 // HasExecutable reports whether tool can be found on path, the PATH value given to a project.

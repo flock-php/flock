@@ -394,7 +394,7 @@ private struct CatalogInstallCard: View {
     private var portText: String { portState.wrappedValue ?? String(entry.port) }
 
     /// The port typed in, when it is valid.
-    private var port: Int? { ServiceInstallForm.port(portText) }
+    private var port: Int? { entry.port > 0 ? ServiceInstallForm.port(portText) : nil }
 
     private var form: some View {
         ServiceInstallForm(
@@ -402,6 +402,7 @@ private struct CatalogInstallCard: View {
             options: entry.lines.map { ServiceInstallForm.Option(id: $0.id, label: $0.latest.isEmpty ? $0.label : "\($0.label) (\($0.latest))", latest: $0.latest) },
             version: Binding(get: { selectedLine }, set: { lineState.wrappedValue = $0 }),
             portText: Binding(get: { portText }, set: { portState.wrappedValue = $0 }),
+            requiresPort: entry.port > 0,
             note: entry.port != entry.defaultPort && portState.wrappedValue == nil
                 ? String(localized: "services.port_taken \(String(entry.defaultPort)) \(String(entry.port))") : nil,
             busy: busy
@@ -432,6 +433,7 @@ struct ServiceInstallForm: View {
     let options: [Option]
     @Binding var version: String?
     @Binding var portText: String
+    var requiresPort = true
     /// Why the suggested port isn't the usual one.
     let note: String?
     let busy: Bool
@@ -462,15 +464,17 @@ struct ServiceInstallForm: View {
                         Text(only.label).monospacedDigit().fixedSize()
                     }
                 }
-                GridRow {
-                    Text("mail.port").foregroundStyle(.secondary).fixedSize().gridColumnAlignment(.trailing)
-                    TextField("mail.port", text: $portText)
-                        .labelsHidden()
-                        .monospacedDigit()
-                        .frame(width: 80)
+                if requiresPort {
+                    GridRow {
+                        Text("mail.port").foregroundStyle(.secondary).fixedSize().gridColumnAlignment(.trailing)
+                        TextField("mail.port", text: $portText)
+                            .labelsHidden()
+                            .monospacedDigit()
+                            .frame(width: 80)
+                    }
                 }
             }
-            if port == nil {
+            if requiresPort && port == nil {
                 Text("services.catalog.pick_a_port_between_1024")
                     .font(.caption).foregroundStyle(.orange)
             } else if let note {
@@ -482,7 +486,7 @@ struct ServiceInstallForm: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(busy || port == nil)
+                .disabled(busy || (requiresPort && port == nil))
                 if busy {
                     ProgressView().controlSize(.small)
                 }

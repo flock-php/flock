@@ -372,7 +372,7 @@ internal sealed partial class ServicesPane
             if (line is not null)
             {
                 draft!.DraftLine = line;
-                await rows.ReleaseActions.InstallFirstAsync(serviceId, line, draft?.DraftPort ?? entry.Port, entry.Port);
+                await rows.ReleaseActions.InstallFirstAsync(serviceId, line, entry.Port > 0 ? (draft?.DraftPort ?? entry.Port) : null, entry.Port);
             }
         }
     }
@@ -410,35 +410,38 @@ internal sealed partial class ServicesPane
         picker.IsEnabled = targets.Count > 1;
         form.Children.Add(picker);
 
-        var portBox = new NumberBox
+        if (port > 0)
         {
-            Header = Strings.Mail_Port,
-            Value = id == "postgres" ? rows.PostgresDraftPort : catalogDraft?.DraftPort ?? port,
-            Minimum = 1024,
-            Maximum = 65535,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            MinWidth = 140,
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        portBox.ValueChanged += (_, _) =>
-        {
-            if (double.IsNaN(portBox.Value))
+            var portBox = new NumberBox
             {
-                return;
-            }
-            if (id == "postgres")
+                Header = Strings.Mail_Port,
+                Value = id == "postgres" ? rows.PostgresDraftPort : catalogDraft?.DraftPort ?? port,
+                Minimum = 1024,
+                Maximum = 65535,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                MinWidth = 140,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            portBox.ValueChanged += (_, _) =>
             {
-                rows.PostgresDraftPort = (int)portBox.Value;
-            }
-            else if (catalogDraft is not null)
+                if (double.IsNaN(portBox.Value))
+                {
+                    return;
+                }
+                if (id == "postgres")
+                {
+                    rows.PostgresDraftPort = (int)portBox.Value;
+                }
+                else if (catalogDraft is not null)
+                {
+                    catalogDraft.DraftPort = (int)portBox.Value;
+                }
+            };
+            form.Children.Add(portBox);
+            if (portNote is not null)
             {
-                catalogDraft.DraftPort = (int)portBox.Value;
+                form.Children.Add(Ui.Caption(portNote));
             }
-        };
-        form.Children.Add(portBox);
-        if (portNote is not null)
-        {
-            form.Children.Add(Ui.Caption(portNote));
         }
 
         UIElement[] actions = estimate.Length > 0 ? [form, Ui.Caption(Capitalize(estimate), wrap: false)] : [form];
