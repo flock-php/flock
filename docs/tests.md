@@ -19,7 +19,7 @@ Before the tests start, Flock creates an empty database named after the tests' d
 
 With `--parallel`, Laravel makes a database for each process from that name (`acme_testing_p48213_test_1`, `acme_testing_p48213_test_2`, …), so those are the run's too.
 
-When the tests are over, passed, failed or stopped with <kbd>Ctrl</kbd>+<kbd>C</kbd>, Flock drops the run's databases. <kbd>Ctrl</kbd>+<kbd>C</kbd> while Flock is still making the database stops the run before the tests start, and drops it too. When a run can't clean up, for example because it was killed, the next `flock test` on the same database server drops its databases, once its tests have ended. On Windows, where the tests can't keep the run's lock, it may drop them while tests left running by a killed `flock test` still use them. Flock only ever drops databases it made for a run.
+When the tests are over, passed, failed or stopped with <kbd>Ctrl</kbd>+<kbd>C</kbd>, Flock drops the run's databases. <kbd>Ctrl</kbd>+<kbd>C</kbd> while Flock is still making the database stops the run before the tests start, and drops it too; when it stopped the server's answer about a database it was making, the next run drops that one. When a run can't clean up, for example because it was killed, the next `flock test` on the same database server drops its databases, once its tests have ended. On Windows, where the tests can't keep the run's lock, it may drop them while tests left running by a killed `flock test` still use them. Flock only ever drops databases it made for a run.
 
 To look into a failure, keep the databases:
 
@@ -31,7 +31,7 @@ Flock then says which database it kept. It's yours from then on: drop it and the
 
 ## Which database server
 
-`flock test` finds the database the tests use the way Laravel does: `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_SOCKET` and `DB_URL` (`DATABASE_URL` before Laravel 11) from the environment, then from `phpunit.xml` (or `phpunit.xml.dist`, or the configuration you give with `-c` or `--configuration`), then from `.env.<APP_ENV>` (`.env.testing` when `APP_ENV` is `testing`), else `.env`. A URL's driver, host, port and database, then its query's (`?database=…`), win over the other settings, as in Laravel, and Flock puts the run's database in the URL too.
+`flock test` finds the database the tests use the way Laravel does: `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_SOCKET` and `DB_URL` (`DATABASE_URL` before Laravel 11) from the environment, then from `phpunit.xml` (or `phpunit.xml.dist`, or the configuration you give with `-c` or `--configuration`), then from `.env.<APP_ENV>` (`.env.testing` when `APP_ENV` is `testing`), else `.env`, with their `${…}` references resolved. A URL's driver, host, port and database, then its query's (`?database=…`), win over the other settings, as in Laravel, and Flock puts the run's database in the URL too.
 
 - **PostgreSQL, MySQL and MariaDB that Flock runs:** the run gets its own database there.
 - **SQLite, a server Flock doesn't run** (in Docker, on another machine), **or MySQL and MariaDB through `DB_SOCKET`:** the tests run as they are, on the database they name.

@@ -72,7 +72,7 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 			return v, true
 		}
 		if dotenv != nil && dotenv.Has(key) {
-			return dotenv.Get(key), true
+			return dotenv.Resolve(key, beforeDotenv), true
 		}
 		return "", false
 	}
@@ -163,18 +163,32 @@ func (s *Settings) applyURL() error {
 		}
 		s.Database = db
 	}
+	// PHP's parse_str keeps the last of repeated options.
 	q := u.Query()
-	if v := q.Get("driver"); v != "" {
+	last := func(key string) (string, bool) {
+		vs, ok := q[key]
+		if !ok || len(vs) == 0 {
+			return "", false
+		}
+		return vs[len(vs)-1], true
+	}
+	if v, _ := last("driver"); v != "" {
 		s.Connection = v
 	}
-	if v := q.Get("host"); v != "" {
+	if v, _ := last("host"); v != "" {
 		s.Host = v
 	}
-	if port, _ := strconv.Atoi(q.Get("port")); port != 0 {
-		s.Port = port
+	if v, _ := last("port"); v != "" {
+		if port, _ := strconv.Atoi(v); port != 0 {
+			s.Port = port
+		}
 	}
-	if v := q.Get("database"); v != "" {
+	if v, _ := last("database"); v != "" {
 		s.Database = v
+	}
+	// Even empty: it replaces DB_SOCKET, and the connection then goes through the host and port.
+	if v, ok := last("unix_socket"); ok {
+		s.Socket = v
 	}
 	return nil
 }
@@ -188,7 +202,7 @@ func (s Settings) WithDatabase(name string) (string, error) {
 	}
 	u.Path, u.RawPath = "/"+name, ""
 	if q := u.Query(); q.Has("database") {
-		q.Set("database", name)
+		q.Set("database", name) // every occurrence, so the last is the run's too
 		u.RawQuery = q.Encode()
 	}
 	return u.String(), nil

@@ -227,15 +227,16 @@ func relayStops(cancel context.CancelFunc) *stopRelay {
 	fromTerminal := interactive()
 	go func() {
 		for sig := range r.signals {
+			// Under the lock, so startTests can't start the tests between this check and
+			// the cancellation. forwardSignal only sends the signal: it doesn't wait.
 			r.mu.Lock()
-			tests, started := r.tests, r.started
-			r.mu.Unlock()
 			switch {
-			case tests != nil:
-				forwardSignal(tests, sig, fromTerminal)
-			case !started:
+			case r.tests != nil:
+				forwardSignal(r.tests, sig, fromTerminal)
+			case !r.started:
 				r.cancel()
 			}
+			r.mu.Unlock()
 		}
 	}()
 	return r

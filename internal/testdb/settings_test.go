@@ -232,3 +232,38 @@ func TestConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestReadSettingsURLQuery(t *testing.T) {
+	dir := t.TempDir()
+	// PHP keeps the last of repeated options.
+	write(t, dir, ".env", "DB_URL=pgsql://127.0.0.1/shared?host=remote.example&host=127.0.0.1\n")
+	if s, _ := ReadSettings(dir, "", env(nil)); s.Host != "127.0.0.1" || !s.Local() {
+		t.Fatalf("repeated host: %+v", s)
+	}
+
+	// An empty unix_socket replaces DB_SOCKET: the connection goes through TCP.
+	write(t, dir, ".env", "DB_SOCKET=/tmp/mysql.sock\nDB_URL=mysql://127.0.0.1/shared?unix_socket=\n")
+	if s, _ := ReadSettings(dir, "", env(nil)); s.Socket != "" {
+		t.Fatalf("empty unix_socket: %+v", s)
+	}
+	write(t, dir, ".env", "DB_URL=mysql://127.0.0.1/shared?unix_socket=/tmp/mysql.sock\n")
+	if s, _ := ReadSettings(dir, "", env(nil)); s.Socket != "/tmp/mysql.sock" {
+		t.Fatalf("unix_socket: %+v", s)
+	}
+}
+
+func TestReadSettingsDotenvReferences(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".env", "TEST_DRIVER=pgsql\nDB_CONNECTION=\"${TEST_DRIVER}\"\nDB_DATABASE='${LITERAL}'\nDB_HOST=${UNSET}\n")
+	s, err := ReadSettings(dir, "", env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Connection != "pgsql" || s.Database != "${LITERAL}" || s.Host != "${UNSET}" {
+		t.Fatalf("got %+v", s)
+	}
+	// The environment wins over the file's own assignment.
+	if s, _ = ReadSettings(dir, "", env(map[string]string{"TEST_DRIVER": "mysql"})); s.Connection != "mysql" {
+		t.Fatalf("from the environment: %+v", s)
+	}
+}

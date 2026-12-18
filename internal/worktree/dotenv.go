@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -29,7 +30,12 @@ func (d *Dotenv) Write(path string) error {
 // line finds the last assignment of key, the one dotenv parsers use: its index, and the value
 // as written (quotes included).
 func (d *Dotenv) line(key string) (int, string) {
-	for i := len(d.lines) - 1; i >= 0; i-- {
+	return d.lineBefore(key, len(d.lines))
+}
+
+// lineBefore is line, among the lines before line end.
+func (d *Dotenv) lineBefore(key string, end int) (int, string) {
+	for i := end - 1; i >= 0; i-- {
 		l := strings.TrimSpace(d.lines[i])
 		l = strings.TrimPrefix(l, "export ")
 		name, value, ok := strings.Cut(l, "=")
@@ -50,6 +56,39 @@ func (d *Dotenv) Has(key string) bool {
 // ends at a comment.
 func (d *Dotenv) Get(key string) string {
 	_, raw := d.line(key)
+	return unquote(raw)
+}
+
+// reference is a variable a value refers to, as phpdotenv reads them.
+var reference = regexp.MustCompile(`\$\{([a-zA-Z0-9_.]+)\}`)
+
+// Resolve is Get with the ${NAME} references resolved as Laravel's phpdotenv does: in unquoted
+// and double-quoted values, NAME is taken from env, else from an assignment on an earlier line
+// (resolved likewise), else the reference stays as written. Single-quoted values are literal.
+func (d *Dotenv) Resolve(key string, env func(string) (string, bool)) string {
+	i, raw := d.line(key)
+	return d.resolve(i, raw, env)
+}
+
+func (d *Dotenv) resolve(i int, raw string, env func(string) (string, bool)) string {
+	value := unquote(raw)
+	if i < 0 || strings.HasPrefix(raw, "'") {
+		return value
+	}
+	return reference.ReplaceAllStringFunc(value, func(ref string) string {
+		name := reference.FindStringSubmatch(ref)[1]
+		if v, ok := env(name); ok {
+			return v
+		}
+		if j, earlier := d.lineBefore(name, i); j >= 0 {
+			return d.resolve(j, earlier, env)
+		}
+		return ref
+	})
+}
+
+// unquote is a value as written without its quotes. An unquoted value ends at a comment.
+func unquote(raw string) string {
 	if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') {
 		if end := strings.IndexByte(raw[1:], raw[0]); end >= 0 {
 			value := raw[1 : end+1]
