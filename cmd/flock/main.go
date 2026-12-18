@@ -15,6 +15,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Where the system has no flock of its own (macOS), Flock's does its work for the scripts that
+	// find it in place of it.
+	if status, ok := cli.FileLock(os.Args, os.Stdout, os.Stderr); ok {
+		os.Exit(status)
+	}
+
 	// On Windows the shims (php.exe, composer.exe, ...) are links to this binary: called by one
 	// of those names, it behaves like `flock exec <tool>`.
 	if tool := cli.ShimTool(os.Args[0]); tool != "" {

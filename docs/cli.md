@@ -4,6 +4,8 @@ Almost every feature of Flock is available from the `flock` command. Run `flock 
 
 On Linux, the package puts only `flk` on your PATH, because `/usr/bin/flock` is a file-locking tool that comes with every Linux system: run `flk install` to set Flock up. After that, `flock` works too, and hands every command that isn't Flock's to the system's `flock`, so scripts that use it keep working.
 
+macOS has no `flock` to hand those calls to, so there Flock's command takes the lock itself when it is called the way the tool is (`flock -n /tmp/lock make`, `flock 9`), and scripts that look for `flock` work there too, like Flutter's launcher. It doesn't have the tool's `--fcntl`, `--start` and `--length`, which need Linux's `F_OFD` locks.
+
 :::app
 This page lists the `flock` commands. The other pages show where to find each action in the app.
 :::
