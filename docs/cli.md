@@ -96,7 +96,7 @@ The daemon creates the app, so Flock has to be running; the command names each s
 | `flock ext` | Show the PHP extensions the current project requires (composer.json, composer.lock), the ones a Laravel app uses without requiring them, and whether they are enabled |
 | `flock ext add <extension>` | Require an extension in composer.json (`composer require ext-<extension>:*`) |
 | `flock frankenphp` | Show the current site's server and the installed FrankenPHP builds |
-| `flock frankenphp on [site] [--octane\|--classic]` | Serve a site with FrankenPHP, optionally in Laravel Octane's worker mode |
+| `flock frankenphp on [site] [--octane\|--worker\|--classic]` | Serve a site with FrankenPHP, optionally in a worker mode (Laravel Octane's, or the generic worker through `index.php`) |
 | `flock frankenphp off [site]` | Serve a site with PHP-FPM again (php-cgi on Windows) |
 | `flock frankenphp restart [site]` | Restart a site's FrankenPHP, e.g. to load changed code into Octane's workers |
 | `flock frankenphp list` | List FrankenPHP builds, installed and available |

@@ -28,7 +28,7 @@ regular PHP pool. FrankenPHP needs PHP 8.2 or newer, and is downloaded for a PHP
 first time a site needs it. php.ini is the regular PHP's (see ` + "`flock php list`" + `).
 
   flock frankenphp                     show the site in this directory and the installed builds
-  flock frankenphp on [site]           serve the site with FrankenPHP (--octane: worker mode)
+  flock frankenphp on [site]           serve the site with FrankenPHP (--octane or --worker: worker mode)
   flock frankenphp off [site]          back to PHP-FPM (php-cgi on Windows)
   flock frankenphp restart [site]      restart the site's FrankenPHP, e.g. to load changed code in Octane
   flock frankenphp list                FrankenPHP builds, installed and available
@@ -55,14 +55,14 @@ first time a site needs it. php.ini is the regular PHP's (see ` + "`flock php li
 		},
 	}
 
-	var octane, classic bool
+	var octane, generic, classic bool
 	on := &cobra.Command{
 		Use:   "on [site]",
-		Short: "Serve a site with FrankenPHP (--octane for Laravel Octane's worker mode, --classic to leave it)",
+		Short: "Serve a site with FrankenPHP (--octane or --worker for a worker mode, --classic to leave it)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if octane && classic {
-				return errors.New("give either --octane or --classic")
+			if octane && classic || octane && generic || generic && classic {
+				return errors.New("give only one of --octane, --worker or --classic")
 			}
 			if binaries.Platform() == "" {
 				return errors.New("FrankenPHP isn't available for this platform")
@@ -79,7 +79,7 @@ first time a site needs it. php.ini is the regular PHP's (see ` + "`flock php li
 				return fmt.Errorf("FrankenPHP needs PHP %s or newer; %s uses %s (`flock isolate php 8.4`)", frankenphp.MinimumMinor, site.Name, minor)
 			}
 			worker := site.Worker
-			if !site.FrankenPHP() && !octane {
+			if !site.FrankenPHP() && !octane && !generic {
 				worker = "" // switching over starts in classic mode unless asked otherwise
 			}
 			switch {
@@ -88,6 +88,8 @@ first time a site needs it. php.ini is the regular PHP's (see ` + "`flock php li
 				if !frankenphp.HasOctane(site.Path) {
 					return errors.New("Laravel Octane isn't installed in " + site.Path + " — run `composer require laravel/octane` first")
 				}
+			case generic:
+				worker = config.WorkerGeneric
 			case classic:
 				worker = ""
 			}
@@ -106,6 +108,7 @@ first time a site needs it. php.ini is the regular PHP's (see ` + "`flock php li
 		},
 	}
 	on.Flags().BoolVar(&octane, "octane", false, "run Laravel Octane's workers (the app stays booted between requests)")
+	on.Flags().BoolVar(&generic, "worker", false, "run FrankenPHP's worker mode through the document root's index.php (e.g. Symfony; the app stays booted between requests)")
 	on.Flags().BoolVar(&classic, "classic", false, "boot the app for every request, as PHP-FPM does")
 
 	off := &cobra.Command{
@@ -253,6 +256,9 @@ func printSiteServer(cmd *cobra.Command, site api.SiteStatus) {
 	mode := "classic mode"
 	if site.Worker == config.WorkerOctane {
 		mode = "Laravel Octane worker mode"
+	}
+	if site.Worker == config.WorkerGeneric {
+		mode = "worker mode"
 	}
 	fp := site.FrankenPHP
 	switch fp.State {

@@ -193,7 +193,7 @@ type siteInfo struct {
 	PHP       versionInfo `json:"php"`
 	Node      versionInfo `json:"node"`
 	Root      rootInfo    `json:"document_root"`
-	// Server is "fastcgi" (PHP-FPM; php-cgi on Windows) or "frankenphp"; Worker "octane" in worker mode.
+	// Server is "fastcgi" (PHP-FPM; php-cgi on Windows) or "frankenphp"; Worker "octane" or "worker" in a worker mode.
 	Server     string `json:"server"`
 	Worker     string `json:"worker,omitempty"`
 	FrankenPHP string `json:"frankenphp_state,omitempty"`

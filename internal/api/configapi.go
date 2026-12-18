@@ -295,7 +295,7 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			Secured *bool   `json:"secured"`
 			PHP     *string `json:"php"`
 			Node    *string `json:"node"`
-			// Server is "fastcgi" or "frankenphp"; Worker "" (classic) or "octane" (FrankenPHP's worker mode).
+			// Server is "fastcgi" or "frankenphp"; Worker "" (classic), "octane" or "worker" (FrankenPHP's worker modes).
 			Server *string `json:"server"`
 			Worker *string `json:"worker"`
 			Reverb *bool   `json:"reverb"`

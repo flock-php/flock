@@ -149,8 +149,8 @@ type Site struct {
 	// Server runs the site's PHP: "" through the version's FastCGI pool (PHP-FPM; php-cgi on
 	// Windows), or ServerFrankenPHP in a FrankenPHP process of its own on Port, behind the web server.
 	Server string `json:"server,omitempty"`
-	// Worker is FrankenPHP's worker mode: "" (classic: every request boots the app) or WorkerOctane.
-	// It is kept while the site runs on FastCGI, for switching back.
+	// Worker is FrankenPHP's worker mode: "" (classic: every request boots the app), WorkerOctane
+	// or WorkerGeneric. It is kept while the site runs on FastCGI, for switching back.
 	Worker string `json:"worker,omitempty"`
 	Port   int    `json:"port,omitempty"` // FrankenPHP's loopback port, assigned by SetServer
 	// Reverb runs the app's Laravel Reverb server on ReverbPort, and the web server sends the site's
@@ -167,6 +167,7 @@ const (
 	ServerFastCGI    = "fastcgi" // how the API and CLI name the default, stored as ""
 	ServerFrankenPHP = "frankenphp"
 	WorkerOctane     = "octane"
+	WorkerGeneric    = "worker"
 )
 
 // FirstSitePort is where the loopback ports of sites' FrankenPHP and Reverb processes start.
@@ -183,9 +184,9 @@ func ReverbPortID(site string) string { return "reverb-" + site }
 // FrankenPHP reports whether the site runs on FrankenPHP.
 func (s Site) FrankenPHP() bool { return s.Kind() == TypePHP && s.Server == ServerFrankenPHP }
 
-// SetServer switches site to server (ServerFastCGI, "" or ServerFrankenPHP) with worker ("" or
-// WorkerOctane), giving it a loopback port for FrankenPHP the first time. The site becomes linked
-// so the setting can be stored; the caller saves it with Upsert.
+// SetServer switches site to server (ServerFastCGI, "" or ServerFrankenPHP) with worker ("",
+// WorkerOctane or WorkerGeneric), giving it a loopback port for FrankenPHP the first time. The
+// site becomes linked so the setting can be stored; the caller saves it with Upsert.
 func (c *Config) SetServer(site *Site, server, worker string) error {
 	if site.Kind() != TypePHP {
 		return fmt.Errorf("%s is a %s site: only PHP sites run on PHP-FPM or FrankenPHP", site.Name, TypeName(site.Kind()))
@@ -197,8 +198,8 @@ func (c *Config) SetServer(site *Site, server, worker string) error {
 	default:
 		return fmt.Errorf("unknown server %q (fastcgi or frankenphp)", server)
 	}
-	if worker != "" && worker != WorkerOctane {
-		return fmt.Errorf("unknown worker mode %q (octane, or empty for classic)", worker)
+	if worker != "" && worker != WorkerOctane && worker != WorkerGeneric {
+		return fmt.Errorf("unknown worker mode %q (octane, worker, or empty for classic)", worker)
 	}
 	site.Server, site.Worker, site.Parked = server, worker, false
 	if server == ServerFrankenPHP {

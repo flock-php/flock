@@ -88,7 +88,7 @@ func (s *server) addWriteTools(srv *mcp.Server) {
 			"- pin (tool, version) / unpin (tool): write the version into the project's .flockrc (committed, so everyone " +
 			"working on the project gets it); pin without a version pins the one the site uses now.\n" +
 			"- add_domain (domain): an extra domain, a subdomain (\"tenant1\" → tenant1.<site>.test) or an alias (\"my-app-2.test\").\n" +
-			"- set_server (server, worker): run PHP through FastCGI (PHP-FPM) or FrankenPHP, optionally in Octane's worker mode.\n" +
+			"- set_server (server, worker): run PHP through FastCGI (PHP-FPM) or FrankenPHP, optionally in a worker mode (Octane's, or the generic worker through the document root's index.php).\n" +
 			"- set_type (type): serve it as a php site, or as a node, rust (Laravel for Rust) or go (Laravel for Go) app, whose dev server (npm run dev, laravel dev) Flock starts on the first visit.\n" +
 			"- reverb_on / reverb_off: run or stop the Laravel app's Reverb server, reached at wss://<site>.test/app; site_info shows the .env lines it needs.\n" +
 			"- restart: restart a FrankenPHP site's process, e.g. so Octane workers load changed code, or a Node.js, Rust or Go app's dev server.\n" +
@@ -100,7 +100,7 @@ func (s *server) addWriteTools(srv *mcp.Server) {
 			"type":   {"php", "node", "rust", "go"},
 			"tool":   {"php", "node"},
 			"server": {"fastcgi", "frankenphp"},
-			"worker": {"classic", "octane"},
+			"worker": {"classic", "octane", "worker"},
 		}),
 	}, s.updateSite)
 
@@ -755,7 +755,7 @@ type updateSiteIn struct {
 	Version string `json:"version,omitempty" jsonschema:"isolate and pin: e.g. 8.4 for PHP or 22 for Node.js"`
 	Domain  string `json:"domain,omitempty" jsonschema:"add_domain: a subdomain (tenant1) or an alias (my-app-2.test)"`
 	Server  string `json:"server,omitempty" jsonschema:"set_server: fastcgi or frankenphp"`
-	Worker  string `json:"worker,omitempty" jsonschema:"set_server with frankenphp: classic (the default) or octane (Laravel Octane's worker mode)"`
+	Worker  string `json:"worker,omitempty" jsonschema:"set_server with frankenphp: classic (the default), octane (Laravel Octane's worker mode) or worker (FrankenPHP's worker mode through the document root's index.php)"`
 	Type    string `json:"type,omitempty" jsonschema:"set_type: php or node"`
 }
 
@@ -822,6 +822,8 @@ func (s *server) updateSite(ctx context.Context, _ *mcp.CallToolRequest, in upda
 		switch in.Worker {
 		case "octane":
 			change.Worker = ptr(config.WorkerOctane)
+		case "worker":
+			change.Worker = ptr(config.WorkerGeneric)
 		case "classic":
 			change.Worker = ptr("")
 		}

@@ -24,6 +24,7 @@ type Site struct {
 	Port    int    // loopback port the web server proxies to
 	Secured bool   // served over HTTPS: PHP sees HTTPS=on (the web server redirects plain HTTP)
 	Octane  bool   // worker mode through Laravel Octane
+	Worker  bool   // worker mode through the document root's index.php (e.g. Symfony)
 	Env     []string
 	// Restart is bumped to restart the process (e.g. to load changed code into Octane's workers).
 	Restart int
@@ -68,7 +69,10 @@ func ensureWorkerFile(s Site) error {
 }
 
 // Caddyfile is a site's server config: plain HTTP on the loopback port, the app's document root,
-// and in Octane mode the worker. Exported for tests.
+// and in a worker mode the worker: Octane's frankenphp-worker.php, or the document root's
+// index.php in generic worker mode (the app stays booted between requests, and php_server's
+// defaults already route requests to index.php, so the worker block is all it needs).
+// Exported for tests.
 func Caddyfile(root string, s Site) string {
 	var b strings.Builder
 	dir := siteDir(root, s.Name)
@@ -82,6 +86,9 @@ func Caddyfile(root string, s Site) string {
 `, quote(filepath.Join(dir, "data")))
 	if s.Octane {
 		fmt.Fprintf(&b, "\tfrankenphp {\n\t\tworker {\n\t\t\tfile %s\n\t\t}\n\t}\n", quote(filepath.Join(s.Root, workerFile)))
+	}
+	if s.Worker {
+		fmt.Fprintf(&b, "\tfrankenphp {\n\t\tworker {\n\t\t\tfile %s\n\t\t}\n\t}\n", quote(filepath.Join(s.Root, "index.php")))
 	}
 	b.WriteString("}\n\n")
 

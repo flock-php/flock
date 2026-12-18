@@ -107,10 +107,11 @@ The file is `php/8.5/php.ini` inside Flock's [data directory](configuration.md#d
 
 Instead of PHP-FPM (`php-cgi` on Windows), a site can run on [FrankenPHP](https://frankenphp.dev). It gets a FrankenPHP process of its own, and Flock's web server keeps serving its domains and certificates. FrankenPHP needs PHP 8.2 or newer. It's downloaded for a PHP version the first time a site uses it, and uses that version's `php.ini`. Requests that ask for [Xdebug](xdebug.md) still go to the regular PHP pool.
 
-A site on FrankenPHP runs in one of two modes:
+A site on FrankenPHP runs in one of three modes:
 
 - **Classic** boots the app for every request, as PHP-FPM does.
 - **Laravel Octane** runs Octane's workers, so the app stays booted between requests. It needs Laravel Octane in the project (`composer require laravel/octane`). Flock creates `public/frankenphp-worker.php` in the project from Octane's stub, as `php artisan octane:frankenphp` does. Restart the site's FrankenPHP to load changed code into the workers.
+- **Worker** runs FrankenPHP's worker mode through the document root's `index.php`, so the app stays booted between requests without Laravel Octane. Frameworks whose front controller works as a FrankenPHP worker as it is, such as Symfony, need nothing extra in the project. Restart the site's FrankenPHP to load changed code into the workers. This mode is set from the CLI (`--worker`) for now; the apps' **Mode** picker still offers Classic and Laravel Octane.
 
 :::app
 In **Settings → Sites**, select the site and choose **FrankenPHP** under **Runs on** in its **Server** section. Then pick **Classic** or **Laravel Octane** under **Mode**. **Restart** restarts the site's FrankenPHP.
@@ -122,7 +123,8 @@ In **Settings → Sites**, select the site and choose **FrankenPHP** under **Run
 ```bash
 flock frankenphp on acme            # classic mode when switching from PHP-FPM
 flock frankenphp on acme --octane   # Laravel Octane's worker mode
-flock frankenphp on acme --classic  # back from Octane to classic mode
+flock frankenphp on acme --worker   # worker mode through public/index.php (e.g. Symfony)
+flock frankenphp on acme --classic  # back from a worker mode to classic mode
 flock frankenphp restart acme       # load changed code into Octane's workers
 flock frankenphp off acme           # back to PHP-FPM (php-cgi on Windows)
 flock frankenphp list               # FrankenPHP builds, installed and available

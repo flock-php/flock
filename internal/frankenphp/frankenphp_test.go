@@ -94,6 +94,54 @@ func TestCaddyfileClassicAndOctane(t *testing.T) {
 			t.Errorf("Octane config lacks %q:\n%s", want, octane)
 		}
 	}
+
+	worker := Caddyfile(root, Site{Name: "app", Root: "/srv/app/public", Port: 21002, Worker: true})
+	for _, want := range []string{"file " + quote(filepath.Join("/srv/app/public", "index.php"))} {
+		if !strings.Contains(worker, want) {
+			t.Errorf("worker config lacks %q:\n%s", want, worker)
+		}
+	}
+	for _, unwanted := range []string{"frankenphp-worker.php", "try_files"} {
+		if strings.Contains(worker, unwanted) {
+			t.Errorf("worker config has %q:\n%s", unwanted, worker)
+		}
+	}
+}
+
+func TestSpecGenericWorkerNeedsNoOctane(t *testing.T) {
+	fakeProbe(t)
+	root, project := t.TempDir(), t.TempDir()
+	public := filepath.Join(project, "public")
+	_ = os.MkdirAll(public, 0o755)
+	_ = os.WriteFile(filepath.Join(public, "index.php"), []byte("<?php"), 0o644)
+
+	src := filepath.Join(t.TempDir(), "pkg")
+	_ = os.MkdirAll(filepath.Join(src, filepath.Dir(binaryName())), 0o755)
+	_ = os.WriteFile(filepath.Join(src, binaryName()), []byte("8.4.14"), 0o755)
+	if minor, info, err := InstallFrom(root, src, 0, nil); err != nil || minor != "8.4" || info.PHP != "8.4.14" {
+		t.Fatalf("InstallFrom: %s %+v %v", minor, info, err)
+	}
+
+	// The project has no Laravel Octane anywhere; generic worker mode must still work.
+	site := Site{Name: "app", Path: project, Root: public, Minor: "8.4", Port: 21000, Worker: true}
+	spec, err := Spec(root, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(public, "frankenphp-worker.php")); !os.IsNotExist(err) {
+		t.Error("frankenphp-worker.php was created for generic worker mode")
+	}
+	env := strings.Join(spec.Env, "\n")
+	if strings.Contains(env, "LARAVEL_OCTANE") {
+		t.Errorf("env has Octane entries: %v", spec.Env)
+	}
+	conf, err := os.ReadFile(filepath.Join(root, "frankenphp", "sites", "app", "Caddyfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(conf), "file "+quote(filepath.Join(public, "index.php"))) {
+		t.Errorf("written Caddyfile lacks the index.php worker:\n%s", conf)
+	}
 }
 
 func TestSpecNeedsOctaneAndWritesTheWorker(t *testing.T) {

@@ -63,7 +63,7 @@ func (d *daemon) frankenPHPSite(cfg *config.Config, site config.Site, minor, doc
 	d.mu.Unlock()
 	spec, err := frankenphp.Spec(d.root, frankenphp.Site{
 		Name: site.Name, Path: site.Path, Root: docRoot, Minor: minor, Port: site.Port,
-		Secured: site.Secured, Octane: site.Worker == config.WorkerOctane, Env: extraEnv, Restart: restart,
+		Secured: site.Secured, Octane: site.Worker == config.WorkerOctane, Worker: site.Worker == config.WorkerGeneric, Env: extraEnv, Restart: restart,
 	})
 	if err != nil {
 		return fail(api.FrankenPHPFailed, "%v", err)

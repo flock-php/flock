@@ -139,6 +139,12 @@ func TestSetServerAssignsStablePortsAndValidates(t *testing.T) {
 		t.Fatalf("c: %+v, %v", c, err)
 	}
 
+	// The generic worker mode is accepted and keeps its port, like Octane's.
+	d := Site{Name: "d", Path: "/srv/d"}
+	if err := cfg.SetServer(&d, ServerFrankenPHP, WorkerGeneric); err != nil || d.Worker != WorkerGeneric || d.Port == 0 {
+		t.Fatalf("generic worker: %+v, %v", d, err)
+	}
+
 	if err := cfg.SetServer(&a, "swoole", ""); err == nil {
 		t.Error("unknown server accepted")
 	}

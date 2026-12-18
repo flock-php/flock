@@ -130,6 +130,9 @@ func newSitesCommand() *cobra.Command {
 						if site.Worker == "octane" {
 							version += " (Octane)"
 						}
+						if site.Worker == "worker" {
+							version += " (Worker)"
+						}
 					}
 					if site.Reverb != nil {
 						version += " + Reverb"

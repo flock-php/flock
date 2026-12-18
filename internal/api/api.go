@@ -202,7 +202,8 @@ type SiteStatus struct {
 	// Domains are the site's extra domains (subdomains and aliases), in the order they were added.
 	Domains []SiteDomain `json:"domains"`
 	// Server is what runs the site's PHP: "fastcgi" (the version's PHP-FPM pool; php-cgi on
-	// Windows) or "frankenphp". Worker is FrankenPHP's worker mode: "" (classic) or "octane".
+	// Windows) or "frankenphp". Worker is FrankenPHP's worker mode: "" (classic), "octane"
+	// (Laravel Octane) or "worker" (the document root's index.php, e.g. Symfony).
 	// OctaneAvailable is set when the project has Laravel Octane installed.
 	Server          string `json:"server"`
 	Worker          string `json:"worker"`
