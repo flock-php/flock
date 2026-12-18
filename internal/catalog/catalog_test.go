@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -559,6 +560,30 @@ func TestSQLSpecInitialisesOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(other.Data); !os.IsNotExist(err) {
 		t.Fatal("half-made data kept")
+	}
+}
+
+func TestSQLSocketIsTheOneTheServerListensOn(t *testing.T) {
+	root := t.TempDir()
+	for id, program := range map[string]string{"mysql": "mysqld", "mariadb": "mariadbd"} {
+		p := Paths{Root: root, Dir: Dir(root, id, "1.0"), Data: DataDir(root, id, "1")}
+		_ = os.MkdirAll(p.Data, 0o700)
+		spec, err := sqlSpec("darwin", p, 3306, sqlServers[id], "admin", func() error { return os.MkdirAll(p.Data, 0o700) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		socket := filepath.Join(root, "run", program+".sock")
+		if !slices.Contains(spec.Args, "--socket="+socket) {
+			t.Fatalf("%s starts with %v, not on %s", id, spec.Args, socket)
+		}
+
+		// That socket is what the mysql and mysqldump shims default their clients to.
+		if runtime.GOOS == "windows" {
+			socket = "" // no Unix sockets there: they connect to localhost over TCP instead
+		}
+		if got := Socket(root, id); got != socket {
+			t.Fatalf("%s: Socket is %q, want %q", id, got, socket)
+		}
 	}
 }
 

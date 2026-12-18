@@ -64,13 +64,17 @@ func mysql(goos string) *Kind {
 			return errors.Join(removeMatching(dir, "*.a"), removeMatching(dir, "*.lib"), removeMatching(dir, "*.pdb"))
 		},
 		Spec: func(p Paths, port int) (supervisor.Spec, error) {
-			return sqlSpec(goos, p, port, "mysqld", "mysqladmin", func() error {
+			return sqlSpec(goos, p, port, sqlServers["mysql"], "mysqladmin", func() error {
 				return run(filepath.Join(p.Dir, "bin", exe(goos, "mysqld")), "--no-defaults", "--initialize-insecure",
 					"--basedir="+p.Dir, "--datadir="+p.Data)
 			}, "--mysqlx=OFF")
 		},
 	}
 }
+
+// sqlServers are the server programs of MySQL and MariaDB. Flock names each one's Unix socket
+// after its program (see sqlSpec and Socket).
+var sqlServers = map[string]string{"mysql": "mysqld", "mariadb": "mariadbd"}
 
 // sqlSpec runs MySQL or MariaDB on 127.0.0.1:port, initialising the data directory the first
 // time with initialise. On Windows it stops through the admin tool: there are no signals.
@@ -195,7 +199,7 @@ func mariadb(goos string) *Kind {
 			return nil
 		},
 		Spec: func(p Paths, port int) (supervisor.Spec, error) {
-			return sqlSpec(goos, p, port, "mariadbd", "mariadb-admin", func() error {
+			return sqlSpec(goos, p, port, sqlServers["mariadb"], "mariadb-admin", func() error {
 				if goos == "windows" {
 					return run(filepath.Join(p.Dir, "bin", "mariadb-install-db.exe"), "--datadir="+p.Data)
 				}

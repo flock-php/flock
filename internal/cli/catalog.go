@@ -19,6 +19,7 @@ import (
 
 	"flock/internal/api"
 	"flock/internal/catalog"
+	"flock/internal/config"
 	"flock/internal/postgres"
 )
 
@@ -408,8 +409,20 @@ func postgresMajors(v postgres.Versions) []string {
 	return majors
 }
 
-// installCatalogService starts an install in the daemon and follows it until it finishes.
+// installCatalogService starts an install in the daemon and follows it until it finishes. The
+// daemon saves what it installed, so s reads the configuration again once it has: a command that
+// goes on to use the service, such as a shim that offered to install it, finds it.
 func installCatalogService(ctx context.Context, s *state, id, line string, port int, out, errOut io.Writer) error {
+	err := followInstall(ctx, s, id, line, port, out, errOut)
+	if err != nil {
+		return err
+	}
+	s.cfg, err = config.Load(s.root)
+	return err
+}
+
+// followInstall starts an install in the daemon and follows it until it finishes.
+func followInstall(ctx context.Context, s *state, id, line string, port int, out, errOut io.Writer) error {
 	client := s.client()
 	c, err := client.InstallService(ctx, id, line, port)
 	if err != nil {

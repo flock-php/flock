@@ -150,6 +150,6 @@ The daemon creates the app, so Flock has to be running; the command names each s
 These commands are put on your PATH and run the version that the current project uses:
 
 ```text
-php  composer  node  npm  npx  redis-cli  valkey-cli
+php  composer  node  npm  npx  redis-cli  valkey-cli  mysql  mysqldump
 psql  pg_dump  pg_restore  pg_dumpall  createdb  dropdb
 ```
