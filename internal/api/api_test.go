@@ -23,6 +23,7 @@ import (
 	"flock/internal/phpext"
 	"flock/internal/postgres"
 	"flock/internal/share"
+	"flock/internal/testdb"
 )
 
 // fakeBackend applies mutations to config.json in root, like the daemon, without running services.
@@ -37,6 +38,7 @@ type fakeBackend struct {
 	pg         *postgres.Manager
 	frankenphp *frankenphp.Manager
 	binaries   *binaries.Catalog
+	testDBs    *testdb.Manager
 
 	proxyCalls []string // "start <name>", "stop <name>"
 }
@@ -60,6 +62,7 @@ func (f *fakeBackend) PostgresVersions() *postgres.Manager     { return f.pg }
 func (f *fakeBackend) Catalog() *catalog.Manager               { return f.catalog }
 func (f *fakeBackend) FrankenPHP() *frankenphp.Manager         { return f.frankenphp }
 func (f *fakeBackend) Binaries() *binaries.Catalog             { return f.binaries }
+func (f *fakeBackend) TestDatabases() *testdb.Manager          { return f.testDBs }
 func (f *fakeBackend) RestartSite(string) error                { return nil }
 func (f *fakeBackend) RestartReverb(string) error              { return nil }
 func (f *fakeBackend) StopSite(string) error                   { return nil }

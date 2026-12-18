@@ -29,7 +29,7 @@ func NewRootCommand() *cobra.Command {
 		newSecureCommand(true), newSecureCommand(false), newDomainCommand(), newWorktreeCommand(), newShareCommand(), newUseCommand(),
 		newIsolateCommand(), newUnisolateCommand(), newIsolatedCommand(), newPinCommand(), newUnpinCommand(), newRootCommand(),
 		newPHPCommand(), newNodeCommand(), newRustCommand(), newGoCommand(), newServicesCommand(), newXdebugCommand(), newDebugCommand(), newFrankenPHPCommand(), newReverbCommand(), newDumpsCommand(), newEventsCommand(), newMailCommand(),
-		newExecCommand(), newMCPCommand(), newBoostCommand(), newChannelCommand(), newExtCommand(),
+		newExecCommand(), newMCPCommand(), newBoostCommand(), newChannelCommand(), newExtCommand(), newTestCommand(),
 	)
 
 	return root

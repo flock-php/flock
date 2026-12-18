@@ -1,7 +1,9 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,6 +40,31 @@ func ExecSQL(ctx context.Context, root, id, version string, port int, sql string
 		return err
 	}
 	return nil
+}
+
+// Databases lists the databases of the installed version of MySQL or MariaDB (id) on port.
+func Databases(ctx context.Context, root, id, version string, port int) ([]string, error) {
+	client, err := Tool(root, id, version, "client")
+	if err != nil {
+		return nil, err
+	}
+	// Only stdout is read: the client warns on stderr, about the passwordless login for one.
+	out, err := exec.CommandContext(ctx, client, append(Connect(port), "--batch", "--skip-column-names",
+		"-e", "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name")...).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			return nil, fmt.Errorf("%s", lastLine(string(exit.Stderr)))
+		}
+		return nil, err
+	}
+	var names []string
+	for _, name := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // Connect are the client arguments that connect to the server on port as root with no password,

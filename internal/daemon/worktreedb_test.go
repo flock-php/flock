@@ -8,13 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"flock/internal/config"
 	"flock/internal/postgres"
 	"flock/internal/supervisor"
+	"flock/internal/testdb"
 	"flock/internal/worktree"
 )
 
@@ -95,5 +98,62 @@ func TestPostgresWorktreeDatabases(t *testing.T) {
 	}
 	if err := s.Create(ctx, "acme_busy"); !errors.Is(err, worktree.ErrExists) {
 		t.Errorf("creating a database that exists: %v", err)
+	}
+	if databases, err := s.Databases(ctx); err != nil || !slices.Contains(databases, "acme") || !slices.Contains(databases, "acme_busy") {
+		t.Errorf("the server's databases are %v (%v), want acme and acme_busy among them", databases, err)
+	}
+}
+
+// A run's test database goes to Flock's server on the port the tests use, whichever of MySQL and
+// MariaDB it is; when Flock runs none there, or its own is switched off, the reason says so.
+func TestDBServerIsFlocksServerOnThePortOrSaysWhyThereIsNone(t *testing.T) {
+	cfg := config.Default()
+	cfg.Services.Postgres = "18.6-build1"
+	cfg.Services.SetExtra("mariadb", config.Extra{Version: "11.8.2", Port: 3307})
+	d := &daemon{root: t.TempDir(), cfg: cfg}
+
+	for _, tc := range []struct {
+		engine  string
+		port    int
+		service string
+		why     string
+	}{
+		{"pgsql", cfg.Ports.Postgres, "postgres", ""},
+		{"mysql", 3307, "mariadb", ""}, // the port says MariaDB, which the mysql driver talks to
+		{"mariadb", 3307, "mariadb", ""},
+		{"pgsql", cfg.Ports.Postgres + 1, "", "Flock runs no PostgreSQL server on 127.0.0.1:" + strconv.Itoa(cfg.Ports.Postgres+1)},
+		{"mysql", 3306, "", "Flock runs no MySQL server on 127.0.0.1:3306"},
+		{"mariadb", cfg.Ports.Postgres, "", "Flock runs no MariaDB server on 127.0.0.1:" + strconv.Itoa(cfg.Ports.Postgres)},
+	} {
+		server, err := d.dbServer(cfg, tc.engine, tc.port)
+		var notRun *testdb.NotRunError
+		switch {
+		case tc.why != "":
+			if !errors.As(err, &notRun) || notRun.Why != tc.why || server != nil {
+				t.Errorf("%s on %d: got %v, %v, want the reason %q", tc.engine, tc.port, server, err, tc.why)
+			}
+		case err != nil || server == nil || server.Service() != tc.service:
+			t.Errorf("%s on %d: got %v, %v, want the %s server", tc.engine, tc.port, server, err, tc.service)
+		}
+	}
+
+	// A server switched off is Flock's still: the reason says to start it.
+	cfg.Services.SetRunning("postgres", false)
+	cfg.Services.SetRunning("mariadb", false)
+	for engine, port := range map[string]int{"pgsql": cfg.Ports.Postgres, "mysql": 3307} {
+		_, err := d.dbServer(cfg, engine, port)
+		var notRun *testdb.NotRunError
+		if !errors.As(err, &notRun) || !strings.HasSuffix(notRun.Why, " is switched off — start it in the Flock app") {
+			t.Errorf("%s switched off: got %v, want the reason saying so", engine, err)
+		}
+	}
+}
+
+// Until the daemon has its config, no run gets a database.
+func TestTestDatabasesWaitForFlocksConfig(t *testing.T) {
+	_, err := (&daemon{}).TestDatabases().Create(context.Background(), testdb.Request{Engine: testdb.PgSQL, Port: 5432, Database: "acme", PID: 1})
+	var notRun *testdb.NotRunError
+	if !errors.As(err, &notRun) || notRun.Why != "Flock is starting" {
+		t.Fatalf("got %v, want the reason", err)
 	}
 }

@@ -74,6 +74,24 @@ Creates a project in `<name>` from a template and links it as `<name>.test`. Exi
 
 The daemon creates the app, so Flock has to be running; the command names each step, and <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels the creation and removes what it made. The Laravel templates run the `laravel new` that comes with Flock: the first Laravel for Rust or for Go app also downloads its toolchain, which takes a few minutes. `wordpress` needs MySQL or MariaDB running: `--db-service` picks one when both are. `--php` sets the PHP version of a PHP site.
 
+## Tests
+
+| Command | Description |
+| --- | --- |
+| `flock test [args...] [--keep]` | Run the project's tests in a database of this run's own, dropped afterwards |
+
+`flock test` runs the project's Pest, PHPUnit or `artisan test` with the arguments you give it, through Flock's PHP, in an empty database named after the project's (`acme_testing_<pid>_<id>`). The tests migrate it, as `RefreshDatabase` does, and Flock drops it with the databases parallel testing made when they end, however they end. Runs that overlap, in two worktrees or by two agents, never share a database, and the next run of a project drops the databases of its runs that were killed.
+
+```bash
+flock test --filter=Unit    # vendor/bin/pest --filter=Unit
+flock test --keep           # keeps the database and says its name, to look at it
+flock test --drop <name>    # drops it when you're done
+```
+
+`--keep` keeps the database of the run, to look at it after a failure: later runs leave it alone, and `flock test --drop <name>` drops it.
+
+Flock reads the connection as the tests do: `.env`, or `.env.testing` when `APP_ENV` is `testing`, then `phpunit.xml`, then the shell. When the tests need no database of a server Flock runs (SQLite), Flock only runs them. When it can't give them one (Flock runs no server where the tests connect, the server is switched off, or `phpunit.xml` forces `DB_DATABASE`), it says so and runs them as they are.
+
 ## PHP & Node.js
 
 | Command | Description |

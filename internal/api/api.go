@@ -22,10 +22,20 @@ import (
 	"flock/internal/postgres"
 	"flock/internal/share"
 	"flock/internal/supervisor"
+	"flock/internal/testdb"
 )
 
 // ErrDaemonNotRunning is returned when nothing is listening on the socket.
 var ErrDaemonNotRunning = errors.New("flock daemon is not running (start it with `flock daemon`)")
+
+// RemoteError is an answer the daemon refused: its status code and message. A caller that goes on
+// after one tells them apart by the code, as 409 says the request clashes with what runs.
+type RemoteError struct {
+	Status  int
+	Message string
+}
+
+func (e *RemoteError) Error() string { return e.Message }
 
 // Status describes the running daemon.
 type Status struct {
@@ -372,6 +382,9 @@ type Backend interface {
 	// RemoveWorktree runs the worktree's before_delete hook, removes it with git and drops the
 	// database Flock made for it, returning what they printed.
 	RemoveWorktree(ctx context.Context, path string, force bool) (string, error)
+	// TestDatabases gives the test runs of a project databases of their own on Flock's servers
+	// (see package testdb; nil when unavailable).
+	TestDatabases() *testdb.Manager
 }
 
 // NewHandler builds the API routes. A non-empty token requires `Authorization: Bearer <token>`
@@ -425,6 +438,7 @@ func NewHandler(b Backend, token string) http.Handler {
 	registerBoost(mux, b)
 	registerShares(mux, b)
 	registerWorktrees(mux, b)
+	registerTestDatabases(mux, b)
 
 	if token == "" {
 		return mux
@@ -560,9 +574,9 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 			Error string `json:"error"`
 		}
 		if json.NewDecoder(resp.Body).Decode(&body) == nil && body.Error != "" {
-			return errors.New(body.Error)
+			return &RemoteError{Status: resp.StatusCode, Message: body.Error}
 		}
-		return fmt.Errorf("%s %s: unexpected status %s", method, path, resp.Status)
+		return &RemoteError{Status: resp.StatusCode, Message: fmt.Sprintf("%s %s: unexpected status %s", method, path, resp.Status)}
 	}
 
 	return json.NewDecoder(resp.Body).Decode(out)

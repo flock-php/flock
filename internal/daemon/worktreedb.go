@@ -15,27 +15,57 @@ import (
 	"flock/internal/catalog"
 	"flock/internal/config"
 	"flock/internal/postgres"
+	"flock/internal/testdb"
 	"flock/internal/worktree"
 )
 
-// dbServers finds the database server Flock runs for an engine of a .env ("pgsql", "mysql",
-// "mariadb") on port: the active PostgreSQL, or MySQL or MariaDB, whichever has the port.
-func (d *daemon) dbServers(cfg *config.Config) func(engine string, port int) worktree.Server {
-	return func(engine string, port int) worktree.Server {
-		switch engine {
-		case "pgsql":
-			if cfg.Services.Postgres != "" && cfg.Services.Running("postgres") && port == cfg.Ports.Postgres {
-				return pgServer{bin: postgres.BinDir(d.root, cfg.Services.Postgres), port: port}
+// dbServer is the database server Flock runs for an engine of a .env ("pgsql", "mysql",
+// "mariadb") on port: the active PostgreSQL, or MySQL or MariaDB, whichever has the port. nil and
+// a *testdb.NotRunError when Flock runs none there (Docker, a remote host), or when its own is
+// switched off.
+func (d *daemon) dbServer(cfg *config.Config, engine string, port int) (worktree.Server, error) {
+	off := func(id string) error {
+		return &testdb.NotRunError{Why: serviceName(id) + " is switched off — start it in the Flock app"}
+	}
+	switch engine {
+	case "pgsql":
+		if cfg.Services.Postgres != "" && port == cfg.Ports.Postgres {
+			if !cfg.Services.Running("postgres") {
+				return nil, off("postgres")
 			}
-		case "mysql", "mariadb":
-			for _, id := range []string{"mysql", "mariadb"} {
-				if x, ok := cfg.Services.Extra(id); ok && cfg.Services.Running(id) && x.Port == port {
-					return mysqlServer{root: d.root, id: id, version: x.Version, port: port}
+			return pgServer{bin: postgres.BinDir(d.root, cfg.Services.Postgres), port: port}, nil
+		}
+	case "mysql", "mariadb":
+		for _, id := range []string{"mysql", "mariadb"} {
+			if x, ok := cfg.Services.Extra(id); ok && x.Port == port {
+				if !cfg.Services.Running(id) {
+					return nil, off(id)
 				}
+				return mysqlServer{root: d.root, id: id, version: x.Version, port: port}, nil
 			}
 		}
-		return nil
 	}
+	service := map[string]string{"pgsql": "postgres", "mysql": "mysql", "mariadb": "mariadb"}[engine]
+	return nil, &testdb.NotRunError{Why: fmt.Sprintf("Flock runs no %s server on 127.0.0.1:%d", serviceName(service), port)}
+}
+
+// dbServers is dbServer without its reasons, for worktree setup, which gives up silently.
+func (d *daemon) dbServers(cfg *config.Config) func(engine string, port int) worktree.Server {
+	return func(engine string, port int) worktree.Server {
+		server, _ := d.dbServer(cfg, engine, port)
+		return server
+	}
+}
+
+// TestDatabases implements api.Backend.
+func (d *daemon) TestDatabases() *testdb.Manager {
+	return testdb.New(func(engine string, port int) (testdb.Server, error) {
+		cfg := d.config()
+		if cfg == nil {
+			return nil, &testdb.NotRunError{Why: "Flock is starting"}
+		}
+		return d.dbServer(cfg, engine, port)
+	}, testdb.ProcessAlive)
 }
 
 // dbServices finds the database server of a Flock service ("postgres", "mysql", "mariadb"):
@@ -102,6 +132,10 @@ func (s pgServer) Drop(ctx context.Context, name string) error {
 	return postgres.DropDatabase(ctx, s.port, name)
 }
 
+func (s pgServer) Databases(ctx context.Context) ([]string, error) {
+	return postgres.Databases(ctx, s.port)
+}
+
 func pgError(err error) error {
 	var pgErr *postgres.Error
 	if errors.As(err, &pgErr) && pgErr.Code == postgres.SQLStateDatabaseExists {
@@ -149,6 +183,10 @@ func (s mysqlServer) Copy(ctx context.Context, from, to string, log io.Writer) e
 
 func (s mysqlServer) Drop(ctx context.Context, name string) error {
 	return catalog.ExecSQL(ctx, s.root, s.id, s.version, s.port, "DROP DATABASE IF EXISTS `"+name+"`")
+}
+
+func (s mysqlServer) Databases(ctx context.Context) ([]string, error) {
+	return catalog.Databases(ctx, s.root, s.id, s.version, s.port)
 }
 
 // pipe runs from with its output going into to, both writing their messages to log.

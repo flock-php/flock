@@ -106,6 +106,16 @@ The database Flock made for the worktree before is dropped (after asking).
 
 A worktree's own database goes with the worktree, however it's removed: with Flock, with git, by your agent app or by deleting its folder.
 
+### Tests
+
+The worktree's tests use its database, as its app does, so two runs at once would share one. [`flock test`](cli.md#tests) gives each run a database of its own instead: an empty one named after the worktree's, which the tests migrate, and which Flock drops when they end.
+
+:::cli
+```bash
+flock test --filter=Unit
+```
+:::
+
 ## flock.yml
 
 Settings for a project's worktrees go into `flock.yml` in the project, under `worktrees:`. Commit it, so everyone working on the project gets them. Settings only for your machine go into `flock.local.yml` next to it; keep that one out of git.

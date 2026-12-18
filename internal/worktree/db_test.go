@@ -49,6 +49,8 @@ func (s *fakeServer) Drop(_ context.Context, name string) error {
 	return nil
 }
 
+func (s *fakeServer) Databases(context.Context) ([]string, error) { return slices.Clone(s.dbs), nil }
+
 func TestDatabaseName(t *testing.T) {
 	if got := DatabaseName("Acme-Shop", "feature-auth"); got != "acme_shop_feature_auth" {
 		t.Errorf("got %q", got)

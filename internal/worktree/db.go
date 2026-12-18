@@ -40,6 +40,8 @@ type Server interface {
 	Copy(ctx context.Context, from, to string, log io.Writer) error
 	// Drop drops the database, closing its connections.
 	Drop(ctx context.Context, name string) error
+	// Databases lists the databases of the server, by name.
+	Databases(ctx context.Context) ([]string, error)
 }
 
 // ErrExists is a database that exists already: Flock didn't make it, so it is never used or dropped.
@@ -48,20 +50,26 @@ var ErrExists = errors.New("exists already")
 // DatabaseName is the name of a worktree's own database: <site's database>_<slug>, in the
 // characters every engine takes unquoted, and short enough for PostgreSQL's 63 (MySQL: 64).
 func DatabaseName(parent, slug string) string {
+	name := DatabaseChars(parent + "_" + slug)
+	if len(name) > 63 {
+		sum := sha1.Sum([]byte(slug))
+		name = name[:56] + "_" + hex.EncodeToString(sum[:])[:6]
+	}
+	return name
+}
+
+// DatabaseChars is name as every engine takes a database's name unquoted: lower case, and every
+// other character an underscore.
+func DatabaseChars(name string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(parent + "_" + slug) {
+	for _, r := range strings.ToLower(name) {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
 			b.WriteRune(r)
 		} else {
 			b.WriteRune('_')
 		}
 	}
-	name := b.String()
-	if len(name) > 63 {
-		sum := sha1.Sum([]byte(slug))
-		name = name[:56] + "_" + hex.EncodeToString(sum[:])[:6]
-	}
-	return name
+	return b.String()
 }
 
 // dbEnv is how the worktree reaches its database: its .env, and the site's values to start from.
