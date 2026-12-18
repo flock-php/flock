@@ -1,0 +1,39 @@
+# Running tests
+
+`flock test` runs a Laravel project's tests on a database that only this run uses. Test runs in other [worktrees](worktrees.md), in other terminals or by other coding agents never share it, so they can't break each other's runs, for example with `migrate:fresh` on the same database at the same time.
+
+```bash
+cd ~/Code/acme
+flock test
+flock test --parallel
+flock test --filter=CheckoutTest
+```
+
+It runs the tests with the PHP version the project uses: `vendor/bin/pest`, or `php artisan test` in a Laravel project without Pest (it runs PHPUnit, and `--parallel` with ParaTest), else `vendor/bin/phpunit`. Every argument goes to the tests, except `--keep` (see below), which has to come first. `flock test` exits with the tests' exit code.
+
+Flock has to be running, with the database server the tests use started.
+
+## The run's database
+
+Before the tests start, Flock creates an empty database named after the tests' database, with `_testing` added when the name doesn't end with it, then `_p` and the process number: `acme_testing` gives `acme_testing_p48213`. When that name is taken, for example by a database kept with `--keep`, a few random characters are added. Flock hands the name to the tests in `DB_DATABASE`. Tests that use `RefreshDatabase` or `DatabaseMigrations` run the migrations on it, like on any test database.
+
+With `--parallel`, Laravel makes a database for each process from that name (`acme_testing_p48213_test_1`, `acme_testing_p48213_test_2`, …), so those are the run's too.
+
+When the tests are over, passed, failed or stopped with <kbd>Ctrl</kbd>+<kbd>C</kbd>, Flock drops the run's databases. When a run can't clean up, for example because it was killed, the next `flock test` on the same database server drops its databases, once its tests have ended. On Windows, where the tests can't keep the run's lock, it may drop them while tests left running by a killed `flock test` still use them. Flock only ever drops databases it made for a run.
+
+To look into a failure, keep the databases:
+
+```bash
+flock test --keep --filter=CheckoutTest
+```
+
+Flock then says which database it kept. It's yours from then on: drop it and the databases of its parallel processes yourself, with your database client, or with `dropdb acme_testing_p48213` for PostgreSQL.
+
+## Which database server
+
+`flock test` finds the database the tests use the way Laravel does: `DB_CONNECTION`, `DB_HOST`, `DB_PORT` and `DB_DATABASE` from the environment, then from `phpunit.xml` (or `phpunit.xml.dist`), then from `.env.testing`, else `.env`.
+
+- **PostgreSQL, MySQL and MariaDB that Flock runs:** the run gets its own database there.
+- **SQLite, or a server Flock doesn't run** (in Docker, on another machine): the tests run as they are, on the database they name.
+
+The projects need no change: an environment variable wins over a `<env name="DB_DATABASE" …/>` in `phpunit.xml`, `force="true"` included, because Laravel reads `$_SERVER` first. A `<server name="DB_DATABASE" …/>` wins over it, so then `flock test` stops with an error instead of running the tests on the shared database: use `<env>` instead.

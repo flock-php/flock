@@ -325,7 +325,7 @@ func TestInstructionsDescribeTheProject(t *testing.T) {
 	cs := connect(t, opts)
 
 	got := cs.InitializeResult().Instructions
-	for _, want := range []string{`"shop"`, "https://shop.test", "PHP 8.4 (pinned in .flockrc)", "Node.js 22 (Flock's default)", "php artisan serve"} {
+	for _, want := range []string{`"shop"`, "https://shop.test", "PHP 8.4 (pinned in .flockrc)", "Node.js 22 (Flock's default)", "php artisan serve", "flock test"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions lack %q:\n%s", want, got)
 		}

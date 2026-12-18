@@ -105,6 +105,7 @@ This page lists the `flock` commands. The other pages show where to find each ac
 | `flock xdebug [on\|off]` | Send the requests that ask for Xdebug to a PHP pool that loads it |
 | `flock xdebug breakpoints [on\|off]` | Also debug every request of a site with PhpStorm breakpoints |
 | `flock debug <php args...>` | Run PHP with Xdebug, e.g. `flock debug artisan migrate` |
+| `flock test [--keep] [test args...]` | Run the project's tests (Pest, else `php artisan test`, else PHPUnit) on a database of their own, dropped afterwards; `--keep` keeps it. See [Running tests](tests.md) |
 
 ## AI agents
 
