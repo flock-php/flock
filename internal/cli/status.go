@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -11,9 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"flock/internal/api"
-	"flock/internal/config"
 	"flock/internal/project"
 	"flock/internal/share"
+	"flock/internal/sitetype"
 )
 
 func newStatusCommand() *cobra.Command {
@@ -27,6 +28,9 @@ func newStatusCommand() *cobra.Command {
 			}
 
 			st, err := s.client().Status(cmd.Context())
+			if errors.Is(err, api.ErrDaemonNotRunning) && isStopped(s.root) {
+				return errors.New("Flock is stopped — start it with `flock start`")
+			}
 			if err != nil {
 				return err
 			}
@@ -130,8 +134,8 @@ func newSitesCommand() *cobra.Command {
 					if site.Reverb != nil {
 						version += " + Reverb"
 					}
-					if site.Type == config.TypeNode {
-						version, root = "Node.js "+site.Node, "-"
+					if dev, ok := sitetype.Dev(site.Type); ok {
+						version, root = devVersion(dev, site.Node), "-"
 					}
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", site.Name, version, url, root, site.Path)
 				}
@@ -146,8 +150,8 @@ func newSitesCommand() *cobra.Command {
 					scheme = "https"
 				}
 				version, root := s.cfg.PHPFor(site), rootColumn(project.RootFor(&site))
-				if site.Kind() == config.TypeNode {
-					version, root = "Node.js "+s.cfg.NodeFor(site), "-"
+				if dev, ok := sitetype.Dev(site.Kind()); ok {
+					version, root = devVersion(dev, s.cfg.NodeFor(site)), "-"
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s://%s\t%s\t%s\n", site.Name, version, scheme, s.cfg.Domain(site), root, site.Path)
 			}
@@ -204,4 +208,13 @@ func defaultInstallLine(name string, in api.DefaultInstall) string {
 		return fmt.Sprintf("%s is installed as the default once Flock can download it", version)
 	}
 	return ""
+}
+
+// devVersion is the version column of a site with a dev server: its type, and for a Node.js app
+// the Node.js version it uses (node).
+func devVersion(dev sitetype.DevServer, node string) string {
+	if dev.Key() == sitetype.Node {
+		return dev.Name() + " " + node
+	}
+	return dev.Name()
 }

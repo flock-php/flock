@@ -40,9 +40,13 @@ const HelperName = "flock-helper.exe"
 func HelperExe() string { return filepath.Join(HelperDir(), HelperName) }
 
 // HelperRevision is the version of what the helper does (cmd/flock-helper, RunHelper and what it
-// calls). Raise it with every change to them: `flock install` replaces the installed helper, which
-// needs administrator permission, only when its revision differs, not with every Flock release.
-const HelperRevision = 1
+// calls) and how InstallHelper sets up its service. Raise it with every change to them: `flock
+// install` replaces the installed helper, which needs administrator permission, only when its
+// revision differs, not with every Flock release.
+//
+// 2: started by the daemon and stopped with Flock (StartHelper, StopHelper), not with Windows;
+// stopping it takes Flock's entries out of the hosts file.
+const HelperRevision = 2
 
 // revisionValue is where InstallHelper records the helper's revision: in the service's registry
 // key, which every user can read.
@@ -105,8 +109,21 @@ func (s Status) Configured(source, tld string) bool {
 	return s.Installed && strings.EqualFold(s.Command, want)
 }
 
-// InstallHelper (administrator only) copies exe (a flock-helper.exe) to HelperExe and (re)creates the service.
-func InstallHelper(exe, source, tld string) error {
+// helperUserAccess is what the user who installed Flock may do with the helper's service without
+// administrator rights: start it with the daemon and stop it with Flock. Not change it: with
+// SERVICE_CHANGE_CONFIG they could run any program as LocalSystem.
+const helperUserAccess = windows.SERVICE_START | windows.SERVICE_STOP | windows.SERVICE_QUERY_STATUS | windows.SERVICE_INTERROGATE
+
+// InstallHelper (administrator only) copies exe (a flock-helper.exe) to HelperExe and (re)creates
+// the service, which the user userSID (a SID string) may start and stop. It starts it once, to find
+// out whether Windows lets it run; the daemon starts it from then on (StartHelper), and Flock stops
+// it with the daemon (StopHelper).
+func InstallHelper(exe, source, tld, userSID string) error {
+	user, err := windows.StringToSid(userSID)
+	if err != nil {
+		return fmt.Errorf("invalid user SID %q: %w", userSID, err)
+	}
+
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("service manager: %w", err)
@@ -135,12 +152,16 @@ func InstallHelper(exe, source, tld string) error {
 	s, err = m.CreateService(ServiceName, HelperExe(), mgr.Config{
 		DisplayName: "Flock hosts helper",
 		Description: "Adds the domains of your Flock sites to the hosts file.",
-		StartType:   mgr.StartAutomatic,
+		StartType:   mgr.StartManual,
 	}, Args(source, tld)...)
 	if err != nil {
 		return fmt.Errorf("create service: %w", err)
 	}
 	defer s.Close()
+
+	if err := grantAccess(s, user, helperUserAccess); err != nil {
+		return fmt.Errorf("let the user start and stop the hosts helper: %w", err)
+	}
 
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, serviceKey, registry.SET_VALUE)
 	if err != nil {
@@ -161,6 +182,88 @@ func InstallHelper(exe, source, tld string) error {
 		return fmt.Errorf("start service: %w", err)
 	}
 	return nil
+}
+
+// grantAccess adds access for user to the service's permissions.
+func grantAccess(s *mgr.Service, user *windows.SID, access windows.ACCESS_MASK) error {
+	sd, err := windows.GetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: access,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeType:  windows.TRUSTEE_IS_USER,
+			TrusteeValue: windows.TrusteeValueFromSID(user),
+		},
+	}}, dacl)
+	if err != nil {
+		return err
+	}
+	return windows.SetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+}
+
+// openHelper opens the helper's service with access the user has (helperUserAccess); nil, nil when
+// it isn't installed (Windows blocked it, or Flock was set up without it) or the user may not (a
+// helper from before HelperRevision 2, which runs with Windows until `flock install` replaces it).
+func openHelper(access uint32) (*mgr.Service, func(), error) {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return nil, nil, fmt.Errorf("service manager: %w", err)
+	}
+	name, _ := windows.UTF16PtrFromString(ServiceName)
+	h, err := windows.OpenService(scm, name, access)
+	if err != nil {
+		windows.CloseServiceHandle(scm)
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("hosts helper: %w", err)
+	}
+	s := &mgr.Service{Name: ServiceName, Handle: h}
+	return s, func() { s.Close(); windows.CloseServiceHandle(scm) }, nil
+}
+
+// StartHelper starts the installed helper, as the daemon does when it starts. No helper, or one
+// already running, is no error.
+func StartHelper() error {
+	s, done, err := openHelper(windows.SERVICE_START)
+	if s == nil {
+		return err
+	}
+	defer done()
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return fmt.Errorf("start the hosts helper: %w", err)
+	}
+	return nil
+}
+
+// StopHelper stops the installed helper, which takes Flock's entries out of the hosts file, and
+// waits until it has: nothing of a stopped Flock keeps running. No helper, or one not running, is
+// no error.
+func StopHelper() error {
+	s, done, err := openHelper(windows.SERVICE_STOP | windows.SERVICE_QUERY_STATUS)
+	if s == nil {
+		return err
+	}
+	defer done()
+	if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+		return fmt.Errorf("stop the hosts helper: %w", err)
+	}
+	for range 50 {
+		if q, err := s.Query(); err != nil || q.State == svc.Stopped {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("the hosts helper did not stop within 5s")
 }
 
 // IsBlocked reports whether err is Windows refusing to run the helper: Smart App Control or an
@@ -310,7 +413,17 @@ func (h *helper) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 			switch r.Cmd {
 			case svc.Interrogate:
 				status <- r.CurrentStatus
-			case svc.Stop, svc.Shutdown:
+			case svc.Stop:
+				// Flock stopped (StopHelper), or the helper is replaced or removed: a stopped Flock
+				// leaves nothing in the hosts file. The daemon starts the helper again, which puts
+				// them back.
+				status <- svc.Status{State: svc.StopPending, WaitHint: 5000}
+				if err := apply(nil); err != nil {
+					logHelper(fmt.Errorf("remove the entries: %w", err))
+				}
+				return false, 0
+			case svc.Shutdown:
+				// Windows shuts down: the entries stay for the next start.
 				status <- svc.Status{State: svc.StopPending}
 				return false, 0
 			}

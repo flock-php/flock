@@ -122,11 +122,15 @@ func TestRunCollectsBeforeWritingAndSkipsInternalPRs(t *testing.T) {
 	mustFailClosed("commit outside release range", commitOld)
 	outsideRange = false
 	failFiles = true
+	output.Reset()
 	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err == nil {
 		t.Fatal("expected file listing failure")
 	}
 	if len(writes) != 0 {
 		t.Fatalf("wrote before collecting all data: %v", writes)
+	}
+	if !strings.Contains(output.String(), "matched merged PR #1") {
+		t.Fatalf("missing commit match before file listing failed; output = %q", output.String())
 	}
 	failFiles = false
 	if err := Run(context.Background(), client, "o", "r", 134, 2, &output); err != nil {

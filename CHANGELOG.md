@@ -1,5 +1,67 @@
 # Changelog
 
+## [1.3.0](https://github.com/flock-php/flock/compare/v1.2.0...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* keep a current link beside the installed Go, Rust and Laravel CLI, a path that survives updates ([4973488](https://github.com/flock-php/flock/commit/4973488fbc25a50d48cc1c29a5e6ba560569a749))
+* run Laravel for Go apps, with Go installed on demand and the build shown while it compiles ([19ca4ef](https://github.com/flock-php/flock/commit/19ca4ef6d19eb67ad3b27026888baada64765951))
+* send the site types and the dev server as dev_server in the status, so the apps keep no type list ([ce08315](https://github.com/flock-php/flock/commit/ce0831575b769f214587c7f657ad4c027135b3da))
+
+
+### Bug Fixes
+
+* count a restarted build from its restart, recheck the Laravel CLI after an install, ignore Cargo metadata tables ([17b9179](https://github.com/flock-php/flock/commit/17b9179ce28e4f958bfe686e8bac591165bb774f))
+* recheck the Laravel CLI only when the manifest moved on, and relink current when its version was replaced meanwhile ([eb69989](https://github.com/flock-php/flock/commit/eb69989698f248d9421d42319fa3e910d49b2325))
+
+
+### Refactor
+
+* describe the site types in a sitetype registry that config, the CLI and MCP ask ([786794e](https://github.com/flock-php/flock/commit/786794ed64e531f7163e7b03f360344d7a5f1450))
+* name the shared dev server and build code for what it is, not for Node.js or Rust ([2d0ae01](https://github.com/flock-php/flock/commit/2d0ae0149b8f4da7ae3ae084069499b599be5a40))
+* read only dev_server and the daemon's site types in the apps, without a fallback for an older daemon ([bc7eefc](https://github.com/flock-php/flock/commit/bc7eefc4bb794119639ba40d9f0d68e69a6cbd97))
+* run Node.js, Rust and Go dev servers through sitetype's DevServer and Builder ([02febf2](https://github.com/flock-php/flock/commit/02febf2e7c827993d89008666a4fa9659496eedf))
+* set up a site's dev server in a function of its own on reload ([1fd830e](https://github.com/flock-php/flock/commit/1fd830eb7663ea4d153a473e563b3a254fb5ba55))
+* share a site as its type's share plan says ([019acc7](https://github.com/flock-php/flock/commit/019acc7c2be72198859c65869f23d3a21adbc14c))
+
+## [1.2.0](https://github.com/flock-php/flock/compare/v1.1.1...v1.2.0) (2026-12-02)
+
+
+### Features
+
+* **cli:** exit with status 4 when the permission prompt is declined ([4717dfe](https://github.com/flock-php/flock/commit/4717dfe2d91addee17e77b20d5863bf17b02c746))
+* install the Laravel CLI with Flock, keep it current and get Rus… ([fbd9d92](https://github.com/flock-php/flock/commit/fbd9d92640d7f493f8e29d3f2fb003e4f5a7157a))
+* install the Laravel CLI with Flock, keep it current and get Rust on demand ([1ab1248](https://github.com/flock-php/flock/commit/1ab124808790428c68a8102c9ebff79ecae20741))
+* quitting Flock stops it, and a stopped Flock stays stopped ([59a012b](https://github.com/flock-php/flock/commit/59a012b2ce50703ec3102e07d0a1c5e0fcc80d2d))
+* quitting Flock stops it, and a stopped Flock stays stopped ([cd322de](https://github.com/flock-php/flock/commit/cd322deb53840f8e5d2cd0cc4b0f2b3d81ab29d6)), closes [#157](https://github.com/flock-php/flock/issues/157)
+* serve Laravel for Rust apps, installing Rust and the Laravel CLI on demand ([bcb2a62](https://github.com/flock-php/flock/commit/bcb2a624efb6046964a509857b7b052aa038058d))
+* share Rust apps, with the built assets and plain error pages for visitors ([700aaad](https://github.com/flock-php/flock/commit/700aaadf301a3d5d7807742016dfdf71c09d9ce4))
+* show a Rust app's install, build progress and compile errors while it starts ([d12c98c](https://github.com/flock-php/flock/commit/d12c98c855a08900d42aea550ae5aefdc6708b5f))
+* **sites:** serve a new site as a domain of your choosing ([8951d12](https://github.com/flock-php/flock/commit/8951d127549e015fc6c5b1dbdd9335789f8092d8))
+* stop and start Flock from UI and CLI ([b8a810b](https://github.com/flock-php/flock/commit/b8a810b839e5c695424e5d3fad146f94f263274b))
+
+
+### Bug Fixes
+
+* address review findings on quitting, and draw the dot icons without a mask ([5f79f00](https://github.com/flock-php/flock/commit/5f79f00dc829556be3da1a1dc649e4c7cf9b7a6e))
+* address review findings on Rust detection, shares, the waiting page and the dev server note ([94143f3](https://github.com/flock-php/flock/commit/94143f3c69ef7e358801e19ad9a77a91809399d9))
+* **cli:** ask zsh for ZDOTDIR when it is not in the environment ([85f974b](https://github.com/flock-php/flock/commit/85f974babeacd7bea13551d87339f569cf5c8514))
+* **cli:** bound the zsh lookup and mark its answer ([6c3ca1b](https://github.com/flock-php/flock/commit/6c3ca1b277483b8f24211c06a0d06a1563ae1f91))
+* **cli:** respect ZDOTDIR when adding Flock to the zsh PATH ([e1b03cb](https://github.com/flock-php/flock/commit/e1b03cb61ed4306733d75edee65f787aad9d093a))
+* cover localhost in site certificates, for a Rust app's Vite on a secured site ([2fc1922](https://github.com/flock-php/flock/commit/2fc19222649aae36232e393a575d5db6eaaa9099))
+* ignore dev and build dependencies when detecting a Laravel for Rust app ([20e9ed1](https://github.com/flock-php/flock/commit/20e9ed194765d359ffca4a8a2880289f3d7a0c29))
+* keep a stopped Flock stopped over a Windows update, forget a failed stop, and show red only after a while ([0e1dd8e](https://github.com/flock-php/flock/commit/0e1dd8ef32e359192fb4598516e4da479ec464d7))
+* keep Flock stopped over an app relaunch and settle quit races; say when a stop ends ([86c30e8](https://github.com/flock-php/flock/commit/86c30e86601335dbb0458668134618c0f2a3975f))
+* **linux:** draw the tray icons' cut-outs as holes, not a mask ([6c898f3](https://github.com/flock-php/flock/commit/6c898f39606cc38fd87513209875922429d3087b))
+* mask a failure and rewrite a page that follow an informational response on a share ([c593ad3](https://github.com/flock-php/flock/commit/c593ad3daa2b563a624eeeb64bba766d7734b3c1))
+* retry a failed Laravel CLI install, accept a concurrent one, compare PATH folders by identity ([c1a9c18](https://github.com/flock-php/flock/commit/c1a9c18a3b6b2f23c89bc9da62cbe9bd455a8a13))
+* **sites:** keep a site's own domain where its name was used ([fb5f404](https://github.com/flock-php/flock/commit/fb5f404f7c4ff8a80ee673a6fe5375114c4066c7))
+* **windows:** polish settings and tray UI ([63fa89a](https://github.com/flock-php/flock/commit/63fa89ab42eb657cd9e5206a872989a53345f0ba))
+* **windows:** rename a variable declared twice in the Settings window ([bbfcf2c](https://github.com/flock-php/flock/commit/bbfcf2c59f39a02a9e71586e464269ccf1b9e94c))
+* **windows:** say when Smart App Control blocks a tool ([5facf89](https://github.com/flock-php/flock/commit/5facf89729c9aab548f57415cba761a489c7002e))
+* **worktrees:** don't serve a worktree at another site's domain ([00254cb](https://github.com/flock-php/flock/commit/00254cbc61b8ab3654971c0c9fe9898b8f8d22e5))
+
 ## [1.1.1](https://github.com/flock-php/flock/compare/v1.1.0...v1.1.1) (2026-11-24)
 
 

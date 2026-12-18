@@ -175,9 +175,9 @@ private struct PHPReleaseRow: View {
             if busy {
                 ProgressView().controlSize(.small)
             }
-            // The buttons keep their whole titles (longer in Czech and Spanish); the version wraps.
             actions
-                .fixedSize()
+                // Offered all the room the name leaves, so the buttons that fit are the ones shown.
+                .layoutPriority(1)
                 .disabled(busy)
         }
         .padding(.vertical, 3)
@@ -253,10 +253,18 @@ private struct PHPReleaseRow: View {
         release.size > 0 ? String(localized: "php.downloads_php_version_size_mb \(release.latest) \(String(release.size / 1_000_000))") : ""
     }
 
-    @ViewBuilder
+    /// The buttons keep their whole titles (longer in Czech and Spanish). Without room for all of
+    /// them Make Default moves into the menu: a row wider than the pane would widen the whole pane
+    /// past the window.
     private var actions: some View {
-        let store = model.settings
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { actions(defaultInMenu: false) }.fixedSize()
+            HStack(spacing: 10) { actions(defaultInMenu: true) }.fixedSize()
+        }
+    }
 
+    @ViewBuilder
+    private func actions(defaultInMenu: Bool) -> some View {
         if let job = release.job, job.isRunning {
             Button("sites.show_log", action: showLog).buttonStyle(.link)
             Button("common.cancel") {
@@ -282,17 +290,14 @@ private struct PHPReleaseRow: View {
                 .buttonStyle(.borderedProminent)
                 .help(sizeHelp)
             }
-            if !release.isDefault {
-                Button("node.make_default") {
-                    busy = true
-                    Task {
-                        await store.perform { _ = try await $0.updateSettings(SettingsChange(defaultPHP: release.minor)) }
-                        await store.refreshPHP()
-                        busy = false
-                    }
-                }
+            if !release.isDefault, !defaultInMenu {
+                Button("node.make_default", action: makeDefault)
             }
             Menu {
+                if !release.isDefault, defaultInMenu {
+                    Button("node.make_default", action: makeDefault)
+                    Divider()
+                }
                 if let ini, !ini.isEmpty {
                     Button("php.open_ini") { NSWorkspace.shared.open(URL(fileURLWithPath: ini)) }
                 }
@@ -319,6 +324,15 @@ private struct PHPReleaseRow: View {
 }
 
 extension PHPReleaseRow {
+    fileprivate func makeDefault() {
+        busy = true
+        Task {
+            await model.settings.perform { _ = try await $0.updateSettings(SettingsChange(defaultPHP: release.minor)) }
+            await model.settings.refreshPHP()
+            busy = false
+        }
+    }
+
     /// Runs a PHP action for this row, with its buttons disabled until the daemon answers.
     fileprivate func run(_ action: @escaping @Sendable (FlockClient) async throws -> PHPCatalog) {
         busy = true

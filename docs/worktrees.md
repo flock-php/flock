@@ -153,6 +153,27 @@ The worktree's own subdomains reach it too: `tenant1.feature-auth.acme.test`. Ev
 
 Worktrees can be anywhere on disk. One that sits in a [project folder](sites.md#parking-a-folder) next to its site is served as the worktree, not as a site of its own. A folder you link yourself with `flock link` stays a site of its own.
 
+## Turning worktrees off for a site
+
+Flock serves and sets up every worktree of a site, including the ones an agent app makes. To keep it from doing that for a site, turn its worktrees off:
+
+:::app
+In **Settings → Sites**, select the site and turn **Serve worktrees** off, under **Worktrees**.
+:::
+
+:::cli
+```bash
+cd ~/Code/acme
+flock link --worktrees=false
+```
+
+`flock link --worktrees=true` turns them on again. Linking the site again without the flag keeps the setting. Pass the site's name too when it isn't the folder's: `flock link shop --worktrees=false`.
+:::
+
+Flock then doesn't serve or set up the site's worktrees, and doesn't create any: `flock worktree add` and the MCP server's `create_worktree` refuse. The worktrees it served so far are no longer served. Their folders stay as they are, and so does a database Flock made for one, until the worktree's folder is gone. A worktree you link yourself with `flock link` is still served, as a site of its own.
+
+When you turn the worktrees on again, Flock serves them again and sets up the ones made in the meantime.
+
 ## Listing and removing worktrees
 
 :::app

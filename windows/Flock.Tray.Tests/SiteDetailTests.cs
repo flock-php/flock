@@ -145,9 +145,9 @@ public sealed class SiteDetailTests : IDisposable
     public void ANodeAppShowsItsDevServerAndItsOutput()
     {
         var detail = new SiteDetailViewModel(host, output);
-        var site = Site(type: Status.SiteType.Node, server: new Status.SiteNodeServer
+        var site = Site(type: Status.SiteType.Node, server: new Status.SiteDevServer
         {
-            State = Status.NodeServerState.Starting, Port = 22417, Command = "npm run dev", Problem = "waiting for port 22417", Log = "node-shop",
+            State = Status.DevServerState.Starting, Port = 22417, Command = "npm run dev", Problem = "waiting for port 22417", Log = "node-shop",
         });
 
         detail.Update(site, null, null, null, false, false);
@@ -206,6 +206,28 @@ public sealed class SiteDetailTests : IDisposable
         Assert.Equal(("shop", true), Assert.Single(host.Started));
         host.RunAll();
         Assert.Equal(new SiteChange(Reverb: false), Assert.Single(host.Changes).Change);
+    }
+
+    [Fact]
+    public void TurningWorktreesOffAsksTheDaemonAndThenOffersNoNewWorktree()
+    {
+        var detail = new SiteDetailViewModel(host, output);
+        detail.Update(Site(), null, null, null, false, false);
+        Assert.True(detail.ServesWorktrees);
+        Assert.True(detail.CanCreateWorktree);
+
+        detail.ServesWorktrees = false;
+
+        Assert.Equal(("shop", true), Assert.Single(host.Started));
+        host.RunAll();
+        Assert.Equal(new SiteChange(Worktrees: false), Assert.Single(host.Changes).Change);
+
+        detail.Update(Site(worktrees: false), null, null, null, false, false);
+
+        Assert.False(detail.ServesWorktrees);
+        Assert.False(detail.CanCreateWorktree);
+        Assert.False(detail.ShowsWorktrees);
+        Assert.Equal("Flock doesn't serve or set up the git worktrees of shop.", detail.WorktreesNote);
     }
 
     [Fact]
@@ -410,14 +432,14 @@ public sealed class SiteDetailTests : IDisposable
 
     private static Status.Site Site(string php = "8.4", string? node = null, string phpSource = Status.VersionSource.Default, string phpPinned = "",
         string phpFile = "", string root = ".", string rootSource = Status.VersionSource.Default, string rootPinned = "", string rootState = "",
-        List<string>? rootSuggestions = null, string type = Status.SiteType.Php, Status.SiteNodeServer? server = null, bool secured = false,
+        List<string>? rootSuggestions = null, string type = Status.SiteType.Php, Status.SiteDevServer? server = null, bool secured = false,
         bool reverbAvailable = false, Status.SiteReverb? reverb = null, string serverName = Status.SiteServer.FastCgi, Status.SiteShare? share = null,
-        List<Status.SiteDomain>? domains = null) => new()
+        List<Status.SiteDomain>? domains = null, bool worktrees = true) => new()
     {
         Name = "shop", Domain = "shop.test", Path = @"C:\code\shop", Php = php, PhpSource = phpSource, PhpPinned = phpPinned, PhpFile = phpFile,
         Node = node, Root = root, RootSource = rootSource, RootPinned = rootPinned, RootState = rootState, RootSuggestions = rootSuggestions ?? [],
-        Type = type, NodeServer = server, Secured = secured, ReverbAvailable = reverbAvailable, Reverb = reverb, Server = serverName, Share = share,
-        Domains = domains ?? [],
+        Type = type, DevServer = server, Secured = secured, ReverbAvailable = reverbAvailable, Reverb = reverb, Server = serverName, Share = share,
+        Domains = domains ?? [], Worktrees = worktrees,
     };
 
     private static Status.Site Site(string php, string server, Status.SiteFrankenPhp frankenPhp, string worker = "", bool octane = false) => new()

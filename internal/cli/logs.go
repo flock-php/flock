@@ -58,9 +58,9 @@ func newLogsCommand() *cobra.Command {
 }
 
 // serverLogs are the prefixes of the logs of what Flock runs for a site or proxy, so `flock logs
-// <name>` finds them by the site's or proxy's name: its FrankenPHP, its Node.js dev server, or its
+// <name>` finds them by the site's or proxy's name: its FrankenPHP, its Node.js, Rust or Go dev server, or its
 // proxy's command.
-var serverLogs = []string{"frankenphp-", "node-", "proxy-"}
+var serverLogs = []string{"frankenphp-", "node-", "rust-", "go-", "proxy-"}
 
 // logFor finds the log name stands for: the log of that name, else the most recently written log
 // of a site or proxy of that name (a site that changed its type has more than one).

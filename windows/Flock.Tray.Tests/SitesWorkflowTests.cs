@@ -189,14 +189,14 @@ public sealed class SitesWorkflowTests : IDisposable
         Status.Site Node(string state) => new()
         {
             Name = "web", Domain = "web.test", Path = "C:\\code\\web", Type = Status.SiteType.Node,
-            NodeServer = new() { State = state, Port = 22417, Command = "npm run dev -- --port 22417", Log = "node-web" },
+            DevServer = new() { State = state, Port = 22417, Command = "npm run dev -- --port 22417", Log = "node-web" },
         };
         Status.Proxy Proxy(string state) => new()
         {
             Name = "s3", Domain = "s3.test", Upstream = "http://127.0.0.1:9000",
             Command = new() { Command = "docker compose up -d", Dir = "C:\\code\\s3", State = state, Log = "proxy-s3" },
         };
-        model.Apply(new Status { Sites = [Node(Status.NodeServerState.Sleeping), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Stopped)] });
+        model.Apply(new Status { Sites = [Node(Status.DevServerState.Sleeping), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Stopped)] });
 
         var web = model.Sites[0];
         Assert.Equal((true, "Neutral", "Sleeping · starts on the next visit"), (web.HasDot, web.Dot, web.DotTooltip));
@@ -204,13 +204,13 @@ public sealed class SitesWorkflowTests : IDisposable
         Assert.False(model.Sites[1].HasDot);
 
         // The dev server falling asleep or starting rerenders the details (the status poll brings it).
-        Assert.True(model.Apply(new Status { Sites = [Node(Status.NodeServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Stopped)] }));
+        Assert.True(model.Apply(new Status { Sites = [Node(Status.DevServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Stopped)] }));
         Assert.Equal("Success", web.Dot);
 
         model.Select("s3");
-        Assert.True(model.Apply(new Status { Sites = [Node(Status.NodeServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Failed)] }));
+        Assert.True(model.Apply(new Status { Sites = [Node(Status.DevServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Failed)] }));
         Assert.Equal("Critical", model.Proxies[0].Dot);
-        Assert.False(model.Apply(new Status { Sites = [Node(Status.NodeServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Failed)] }));
+        Assert.False(model.Apply(new Status { Sites = [Node(Status.DevServerState.Running), Site("shop", "8.4")], Proxies = [Proxy(Status.ProxyState.Failed)] }));
     }
 
     [Fact]
@@ -366,6 +366,112 @@ public sealed class SitesWorkflowTests : IDisposable
         Assert.Equal("write failed", service.ErrorFor("site"));
     }
 
+    [Theory]
+    [InlineData("My Blog", "my-blog")]
+    [InlineData("my_app_2", "my-app-2")]
+    [InlineData("--acme--", "acme")]
+    [InlineData("Café App", "caf--app")]
+    [InlineData("---", "")]
+    public void AppSlugMatchesDaemonSiteName(string input, string expected)
+    {
+        Assert.Equal(expected, Flock.Tray.Settings.SitesPane.AppSlug(input));
+    }
+
+    [Theory]
+    [InlineData("My Blog", "my-blog")]
+    [InlineData("my_app_2", "my-app-2")]
+    [InlineData("a..b", "a--b")]
+    [InlineData(".con", "con")]
+    [InlineData("", null)]
+    [InlineData(".", null)]
+    [InlineData("..", null)]
+    [InlineData("../x", null)]
+    [InlineData("a/b", null)]
+    [InlineData(@"a\b", null)]
+    [InlineData("a.", null)]
+    [InlineData("CON", null)]
+    [InlineData("con.txt", null)]
+    [InlineData("prn", null)]
+    [InlineData("aux", null)]
+    [InlineData("nul", null)]
+    [InlineData("com1", null)]
+    [InlineData("lpt9", null)]
+    [InlineData("foo:bar", null)]
+    [InlineData("foo*bar", null)]
+    [InlineData("foo?bar", null)]
+    [InlineData("foo\"bar", null)]
+    [InlineData("foo<bar", null)]
+    [InlineData("foo>bar", null)]
+    [InlineData("foo|bar", null)]
+    [InlineData(" lead", null)]
+    [InlineData("trail ", null)]
+    [InlineData("---", null)]
+    public void ValidateAppNameMatchesDaemonRules(string input, string? expected)
+    {
+        Assert.Equal(expected, Flock.Tray.Settings.SitesPane.ValidateAppName(input));
+    }
+
+    [Fact]
+    public void ValidateAppNameEnforcesHostnameLengthLimit()
+    {
+        var maxLabel = new string('a', 63);
+        Assert.Equal(maxLabel, Flock.Tray.Settings.SitesPane.ValidateAppName(maxLabel));
+        Assert.Equal(maxLabel, Flock.Tray.Settings.SitesPane.ValidateAppName("--" + maxLabel + "--"));
+        Assert.Null(Flock.Tray.Settings.SitesPane.ValidateAppName(new string('a', 64)));
+    }
+
+    [Fact]
+    public async Task CreateAppFollowsTheCreationUntilItEnds()
+    {
+        // What is wrong with the request is thrown right away, and nothing is followed.
+        handler.FailCreateApp = true;
+        var refused = await Assert.ThrowsAsync<FlockServerException>(() => service.CreateAppAsync("My App", @"C:\Sites", "laravel"));
+        Assert.Equal("create failed", refused.Message);
+        Assert.Equal(0, handler.AppJobReads);
+
+        // A creation that runs is followed, step by step, although a request in between fails.
+        handler.FailCreateApp = false;
+        handler.AppJobs.Enqueue("{\"name\":\"my-app\",\"state\":\"running\",\"step\":\"creating the Laravel app\"}");
+        handler.AppJobs.Enqueue(null);
+        handler.AppJobs.Enqueue("{\"name\":\"my-app\",\"path\":\"C:\\\\Sites\\\\My App\",\"state\":\"done\"}");
+        var steps = new List<string>();
+        var job = await service.CreateAppAsync("My App", @"C:\Sites", "laravel", progress: step => steps.Add(step.Step), poll: TimeSpan.Zero);
+        Assert.True(job.IsDone);
+        Assert.Equal(@"C:\Sites\My App", job.Path);
+        Assert.Equal("", steps[0]);
+        Assert.Contains("creating the Laravel app", steps);
+        Assert.Equal(3, handler.AppJobReads);
+        Assert.Equal(0, handler.AppCancels);
+
+        // One that fails is returned as it ended, for the dialog to say why.
+        handler.AppJobs.Enqueue("{\"name\":\"my-app\",\"state\":\"failed\",\"error\":\"laravel new failed\"}");
+        var failed = await service.CreateAppAsync("My App", @"C:\Sites", "laravel", poll: TimeSpan.Zero);
+        Assert.False(failed.IsDone);
+        Assert.False(failed.IsRunning);
+        Assert.Equal("laravel new failed", failed.Error);
+    }
+
+    [Fact]
+    public async Task CreateAppCancelsTheCreationInTheDaemon()
+    {
+        using var cancel = new CancellationTokenSource();
+        handler.AppJobs.Enqueue("{\"name\":\"my-app\",\"state\":\"running\"}");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.CreateAppAsync("My App", @"C:\Sites", "laravel-rust", progress: _ => cancel.Cancel(), poll: TimeSpan.Zero, token: cancel.Token));
+        Assert.Equal(1, handler.AppCancels);
+    }
+
+    [Theory]
+    [InlineData("creating the Laravel app", "Creating the Laravel app…")]
+    [InlineData("downloading WordPress", "Downloading WordPress…")]
+    public void AppStepTextIsTheDaemonsStepAsASentence(string step, string expected)
+    {
+        Assert.Equal(expected, Flock.Tray.Settings.SitesPane.AppStepText(step));
+        Assert.Equal(Strings.Sites_NewAppCreating, Flock.Tray.Settings.SitesPane.AppStepText(""));
+        Assert.Equal(expected + " 0:07", Flock.Tray.Settings.SitesPane.AppStepText(step, TimeSpan.FromSeconds(7)));
+        Assert.Equal(expected + " 12:05", Flock.Tray.Settings.SitesPane.AppStepText(step, TimeSpan.FromSeconds(725)));
+    }
+
     private static Status.Site Site(string name, string php, string? problem = null, string? notice = null,
         List<Status.SiteDomain>? domains = null, string server = Status.SiteServer.FastCgi, Status.SiteFrankenPhp? frankenPhp = null, Status.SiteReverb? reverb = null) => new()
     {
@@ -389,6 +495,11 @@ public sealed class SitesWorkflowTests : IDisposable
         public bool FailLink { get; set; }
         public bool FailUpdate { get; set; }
         public bool FailShare { get; set; }
+        public bool FailCreateApp { get; set; }
+        /// <summary>What GET /v1/apps/{name} answers next, in order; null fails the request once.</summary>
+        public Queue<string?> AppJobs { get; } = new();
+        public int AppJobReads { get; private set; }
+        public int AppCancels { get; private set; }
         public bool HoldLink { get; set; }
         public bool HoldShare { get; set; }
         public int LinkWrites { get; private set; }
@@ -404,6 +515,22 @@ public sealed class SitesWorkflowTests : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/v1/apps" && request.Method == HttpMethod.Post)
+            {
+                return FailCreateApp
+                    ? Json("{\"error\":\"create failed\"}", HttpStatusCode.BadRequest)
+                    : Json("{\"name\":\"my-app\",\"state\":\"running\"}");
+            }
+            if (path == "/v1/apps/my-app" && request.Method == HttpMethod.Get)
+            {
+                AppJobReads++;
+                return AppJobs.Dequeue() is { } job ? Json(job) : throw new HttpRequestException("connection dropped");
+            }
+            if (path == "/v1/apps/my-app" && request.Method == HttpMethod.Delete)
+            {
+                AppCancels++;
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
             if (path == "/v1/sites" && request.Method == HttpMethod.Post)
             {
                 LinkWrites++;

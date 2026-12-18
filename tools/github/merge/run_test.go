@@ -140,12 +140,18 @@ func TestRunReturnsNonAcceptedCancellationError(t *testing.T) {
 		}
 	})
 
-	err := Run(context.Background(), client, "flock-php", "flock", mergeEvent(), "7")
+	var output strings.Builder
+	err := Run(context.Background(), client, "flock-php", "flock", mergeEvent(), "7", &output)
 	if err == nil || !strings.Contains(err.Error(), "cancel run 8") || !strings.Contains(err.Error(), "cancel failed") {
 		t.Fatalf("Run() error = %v, want contextual cancellation error", err)
 	}
 	if errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("Run() error = %v, want cancellation error before ErrNotAllowed", err)
+	}
+	rejected := strings.Index(output.String(), `rejecting the queue entry because @contributor has the "write" role`)
+	cancel := strings.Index(output.String(), "requesting cancellation of workflow run 8")
+	if rejected < 0 || cancel <= rejected || strings.Contains(output.String(), "cancellation request accepted") {
+		t.Fatalf("expected rejection before the cancellation attempt without a success message; output = %q", output.String())
 	}
 }
 

@@ -154,9 +154,9 @@ private struct NodeReleaseRow: View {
             }
 
             Spacer(minLength: 12)
-            // The buttons keep their whole titles (longer in Czech and Spanish).
             actions
-                .fixedSize()
+                // Offered all the room the name leaves, so the buttons that fit are the ones shown.
+                .layoutPriority(1)
                 .disabled(step != nil)
         }
         .padding(.vertical, 3)
@@ -203,42 +203,71 @@ private struct NodeReleaseRow: View {
         }
     }
 
+    /// What an installed line offers besides uninstalling, the most wanted first.
+    private enum Action: Hashable {
+        case update, updateNpm, makeDefault
+    }
+
+    private var offered: [Action] {
+        var offered: [Action] = []
+        if release.update { offered.append(.update) }
+        if !release.npmLatest.isEmpty { offered.append(.updateNpm) }
+        if !release.isDefault { offered.append(.makeDefault) }
+        return offered
+    }
+
+    /// The buttons keep their whole titles (longer in Czech and Spanish). The ones the row has no
+    /// room for move into the menu, the last first: a row wider than the pane would widen the
+    /// whole pane past the window.
     @ViewBuilder
     private var actions: some View {
         if !release.isInstalled {
             Button {
-                run(String(localized: "versions.downloading_node \(release.latest)")) { try await $0.installNodeMajor(release.major) }
+                install()
             } label: {
                 Label("common.install", systemImage: "arrow.down.circle")
             }
             .help("node.downloads_node_js \(release.latest)")
+            .fixedSize()
         } else {
-            if release.update {
-                Button {
-                    run(String(localized: "versions.downloading_node \(release.latest)")) { try await $0.installNodeMajor(release.major) }
-                } label: {
-                    Label("general.update_to \(release.latest)", systemImage: "arrow.down.circle")
-                }
-                .buttonStyle(.borderedProminent)
-                .help("node.downloads_node_js_new_then \(release.latest) \(release.installed)")
+            ViewThatFits(in: .horizontal) {
+                installedActions(buttons: 3)
+                installedActions(buttons: 2)
+                installedActions(buttons: 1)
+                installedActions(buttons: 0)
             }
-            if !release.npmLatest.isEmpty {
-                Button("node.update_npm") {
-                    run(String(localized: "node.updating_npm_to_version \(release.npmLatest)")) { try await $0.updateNpm(release.major) }
-                }
-                .help("node.installs_npm_the_newest_npm \(release.npmLatest) \(release.installed) \(release.major)")
-            }
-            if !release.isDefault {
-                Button("node.make_default") {
-                    busy = String(localized: "node.making_node_version_the_default \(release.major)")
-                    Task {
-                        await model.settings.perform { _ = try await $0.updateSettings(SettingsChange(defaultNode: release.major)) }
-                        await model.settings.refreshNode()
-                        busy = nil
+        }
+    }
+
+    /// The first `buttons` of what the line offers as buttons, the rest in the menu.
+    private func installedActions(buttons: Int) -> some View {
+        HStack(spacing: 10) {
+            ForEach(offered.prefix(buttons), id: \.self) { action in
+                switch action {
+                case .update:
+                    Button {
+                        install()
+                    } label: {
+                        Label("general.update_to \(release.latest)", systemImage: "arrow.down.circle")
                     }
+                    .buttonStyle(.borderedProminent)
+                    .help("node.downloads_node_js_new_then \(release.latest) \(release.installed)")
+                case .updateNpm:
+                    Button("node.update_npm") { updateNpm() }
+                        .help("node.installs_npm_the_newest_npm \(release.npmLatest) \(release.installed) \(release.major)")
+                case .makeDefault:
+                    Button("node.make_default") { makeDefault() }
                 }
             }
             Menu {
+                ForEach(offered.dropFirst(buttons), id: \.self) { action in
+                    switch action {
+                    case .update: Button("general.update_to \(release.latest)") { install() }
+                    case .updateNpm: Button("node.update_npm") { updateNpm() }
+                    case .makeDefault: Button("node.make_default") { makeDefault() }
+                    }
+                }
+                if offered.count > buttons { Divider() }
                 Button("common.uninstall_ellipsis", role: .destructive) { confirmUninstall = true }
                     .disabled(release.isDefault)
             } label: {
@@ -248,6 +277,25 @@ private struct NodeReleaseRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("services.more")
+        }
+        .fixedSize()
+    }
+
+    /// Installs the line, or its newer version.
+    private func install() {
+        run(String(localized: "versions.downloading_node \(release.latest)")) { try await $0.installNodeMajor(release.major) }
+    }
+
+    private func updateNpm() {
+        run(String(localized: "node.updating_npm_to_version \(release.npmLatest)")) { try await $0.updateNpm(release.major) }
+    }
+
+    private func makeDefault() {
+        busy = String(localized: "node.making_node_version_the_default \(release.major)")
+        Task {
+            await model.settings.perform { _ = try await $0.updateSettings(SettingsChange(defaultNode: release.major)) }
+            await model.settings.refreshNode()
+            busy = nil
         }
     }
 

@@ -40,8 +40,15 @@ func TestTriageAppliesPlatformLabelsBeforeNeedsTriage(t *testing.T) {
 	})
 
 	event := []byte(`{"action":"opened","issue":{"number":73,"body":"### Platform\r\n\r\nmacOS, Linux","user":{"login":"contributor","type":"User"},"author_association":"CONTRIBUTOR"}}`)
-	if err := Triage(context.Background(), client, "flock-php", "flock", event); err != nil {
+	var output strings.Builder
+	if err := Triage(context.Background(), client, "flock-php", "flock", event, &output); err != nil {
 		t.Fatal(err)
+	}
+	selected := strings.Index(output.String(), `selected platform labels ["os: mac" "os: linux"]`)
+	triage := strings.Index(output.String(), "needs triage; the author does not qualify")
+	added := strings.Index(output.String(), `added "os: mac"`)
+	if selected < 0 || triage <= selected || added <= triage {
+		t.Fatalf("expected platform and triage decisions before label results; output = %q", output.String())
 	}
 
 	wantLabels := []string{"os: mac", "os: linux", "needs triage"}
@@ -128,8 +135,12 @@ func TestAssignmentKeepsClaimedWhenMarkerAuthorIsStillAssigned(t *testing.T) {
 	})
 
 	event := []byte(`{"action":"assigned","issue":{"number":73}}`)
-	if err := Assignment(context.Background(), client, "flock-php", "flock", event); err != nil {
+	var output strings.Builder
+	if err := Assignment(context.Background(), client, "flock-php", "flock", event, &output); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `keeping "claimed" because a claim author is still assigned`) {
+		t.Fatalf("missing reason for keeping the claim; output = %q", output.String())
 	}
 	assertRequestOrder(t, requests,
 		"GET /repos/flock-php/flock/issues/73",

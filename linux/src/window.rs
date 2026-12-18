@@ -36,11 +36,15 @@ pub struct MainWindow {
     top: gtk::Stack,
     setup: Rc<SetupView>,
     title: adw::WindowTitle,
+    /// Flock's on/off switch: off stops the daemon and everything it runs.
+    power: gtk::Switch,
     stack: gtk::Stack,
     content: adw::NavigationPage,
     split: adw::NavigationSplitView,
     sidebar: gtk::ListBox,
     banner: adw::Banner,
+    /// On About, which shows without the daemon: that Flock doesn't run, with the button that starts it.
+    start_banner: adw::Banner,
     unavailable: adw::StatusPage,
     unavailable_button: gtk::Button,
     /// The Language setting under it, which doesn't need the daemon.
@@ -74,8 +78,10 @@ impl MainWindow {
         quit.append(Some(tr!("menu.quit_flock")), Some("app.quit"));
         menu.append_section(None, &quit);
         let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).build();
+        let power = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text(tr!("common.turn_flock_on_or_off")).build();
         let sidebar_header = adw::HeaderBar::builder().title_widget(&title).build();
         sidebar_header.pack_end(&menu_button);
+        sidebar_header.pack_end(&power);
         let sidebar_view = adw::ToolbarView::new();
         sidebar_view.add_top_bar(&sidebar_header);
         sidebar_view.set_content(Some(&gtk::ScrolledWindow::builder().child(&sidebar).build()));
@@ -108,7 +114,9 @@ impl MainWindow {
         let unavailable = adw::StatusPage::builder().icon_name("network-server-symbolic").child(&unavailable_body).build();
         stack.add_named(&unavailable, Some("unavailable"));
 
+        let start_banner = adw::Banner::builder().button_label(tr!("menu.start_flock")).use_markup(false).build();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        body.append(&start_banner);
         body.append(&banner);
         body.append(&stack);
         let content_view = adw::ToolbarView::new();
@@ -143,11 +151,13 @@ impl MainWindow {
             top,
             setup,
             title,
+            power,
             stack,
             content,
             split,
             sidebar,
             banner,
+            start_banner,
             unavailable,
             unavailable_button,
             unavailable_language,
@@ -159,6 +169,7 @@ impl MainWindow {
             action_error: RefCell::new(None),
         });
         this.connect();
+        this.sync_power();
         this.select("general");
         this
     }
@@ -184,7 +195,17 @@ impl MainWindow {
         });
 
         let model = self.model.clone();
-        self.unavailable_button.connect_clicked(move |_| model.restart());
+        self.unavailable_button.connect_clicked(move |_| if model.is_off() { model.start() } else { model.restart() });
+        let model = self.model.clone();
+        self.start_banner.connect_button_clicked(move |_| if model.is_off() { model.start() } else { model.restart() });
+
+        // Set from the status too (sync_power), which already matches it then.
+        let model = self.model.clone();
+        self.power.connect_active_notify(move |power| match (power.is_active(), model.status().is_some()) {
+            (true, false) => model.start(),
+            (false, true) => model.stop(),
+            _ => {}
+        });
 
         let weak = Rc::downgrade(self);
         self.setup.connect_finish(move || {
@@ -201,6 +222,7 @@ impl MainWindow {
         self.model.subscribe(move || {
             if let Some(this) = weak.upgrade() {
                 this.title.set_subtitle(&this.model.headline());
+                this.sync_power();
                 this.show_action_error();
                 if this.window.is_visible() {
                     this.reload();
@@ -213,6 +235,15 @@ impl MainWindow {
                 this.reload();
             }
         });
+    }
+
+    /// Shows whether Flock runs. While it starts or stops, the switch keeps the requested state.
+    fn sync_power(&self) {
+        let busy = self.model.is_restarting();
+        self.power.set_sensitive(!busy);
+        if !busy {
+            self.power.set_active(self.model.status().is_some());
+        }
     }
 
     /// Shows a failed action in the banner the panes report their errors in, once.
@@ -291,10 +322,22 @@ impl MainWindow {
         self.top.set_visible_child_name("panes");
         let status = self.model.status();
         let id = self.selected();
+        // What needs the daemon can't be opened while it doesn't run.
+        for (index, pane) in PANES.iter().enumerate() {
+            if let Some(row) = self.sidebar.row_at_index(index as i32) {
+                row.set_sensitive(status.is_some() || pane.0 == "about");
+            }
+        }
+        self.start_banner.set_title(if self.model.is_off() { tr!("app.stopped") } else { tr!("settings.flock_is_not_running") });
+        self.start_banner.set_revealed(status.is_none() && id == "about");
         if status.is_none() && id != "about" {
-            self.unavailable.set_title(tr!("settings.flock_is_not_running"));
-            self.unavailable
-                .set_description(Some(&self.model.error().unwrap_or_else(|| tr!("settings.start_daemon_to_change").to_owned())));
+            // Stopped by the user, nothing is wrong; else say why it doesn't answer.
+            let off = self.model.is_off();
+            self.unavailable.set_title(if off { tr!("app.stopped") } else { tr!("settings.flock_is_not_running") });
+            // Flock's logomark with the state's dot, as in the top bar.
+            self.unavailable.set_icon_name(Some(if off { "dev.flock.Flock-stopped-symbolic" } else { "dev.flock.Flock-down-symbolic" }));
+            let reason = self.model.error().filter(|_| !off);
+            self.unavailable.set_description(Some(&reason.unwrap_or_else(|| tr!("settings.start_daemon_to_change").to_owned())));
             self.unavailable_button.set_label(tr!("menu.start_flock"));
             self.unavailable_button.set_sensitive(!self.model.is_restarting());
             // Built again when the page shows, with the setting as it is now.

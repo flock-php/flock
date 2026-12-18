@@ -66,33 +66,34 @@ type loaded struct {
 }
 
 func Run(ctx context.Context, client *github.Client, owner, repository string, eventData []byte, out io.Writer) error {
-	current, err := newState(client, owner, repository, eventData)
+	current, err := newState(client, owner, repository, eventData, out)
 	if err != nil {
 		return err
-	}
-	if out != nil {
-		current.out = out
 	}
 	return current.run(ctx)
 }
 
-func newState(client *github.Client, owner, repository string, eventData []byte) (*state, error) {
+func newState(client *github.Client, owner, repository string, eventData []byte, out ...io.Writer) (*state, error) {
 	event, err := parsePullRequestEvent(eventData)
 	if err != nil {
 		return nil, fmt.Errorf("parse pull request event: %w", err)
 	}
-	return &state{
+	current := &state{
 		client:     client,
 		owner:      owner,
 		repository: repository,
 		event:      event,
-		out:        io.Discard,
 		observed:   observed{issues: map[string]*issueSnapshot{}},
-	}, nil
+	}
+	if len(out) != 0 {
+		current.out = out[0]
+	}
+	return current, nil
 }
 
 func (s *state) run(ctx context.Context) error {
 	if s.event.number == 0 {
+		s.status("Skipping PR policy: event %q has no pull request number.", s.event.action)
 		return nil
 	}
 	s.status("Checking PR #%d for %s.", s.event.number, s.event.action)
@@ -113,15 +114,20 @@ func (s *state) run(ctx context.Context) error {
 }
 
 func (s *state) plan() {
-	if s.observed.pullRequest == nil || s.observed.pullRequest.Merged {
+	if s.observed.pullRequest == nil {
 		return
 	}
-	if bypassesGate(s.observed.pullRequest) {
-		s.status("PR #%d bypasses contributor gate enforcement.", s.event.number)
+	if s.observed.pullRequest.Merged {
+		s.status("PR #%d: skipping policy changes because it is merged.", s.event.number)
+		return
+	}
+	if contribution.BypassesGate(s.observed.pullRequest) {
+		s.status("PR #%d: bypassing the contributor gate for author type %q and association %q.",
+			s.event.number, s.observed.pullRequest.Author.Type, s.observed.pullRequest.AuthorAssociation)
 		s.resolve()
 	}
 	s.planRelease()
-	if !bypassesGate(s.observed.pullRequest) {
+	if !contribution.BypassesGate(s.observed.pullRequest) {
 		s.planGate()
 		s.planRelease()
 	}
@@ -158,11 +164,14 @@ func (s *state) approval() (*contribution.IssueReference, *closeReason) {
 	var denied *closeReason
 	for _, reference := range s.observed.links {
 		if reference.Owner != s.owner || reference.Repository != s.repository {
+			s.status("PR #%d: ignoring linked issue %s/%s#%d because it is outside this repository.",
+				s.event.number, reference.Owner, reference.Repository, reference.Number)
 			continue
 		}
 		key := contribution.IssueReference{Repository: s.repository, Number: reference.Number}
 		snapshot := s.issue(key)
 		if snapshot == nil || snapshot.issue == nil {
+			s.status("PR #%d: linked issue %s is unavailable.", s.event.number, key)
 			continue
 		}
 		var foreignAuthors []string
@@ -184,8 +193,20 @@ func (s *state) approval() (*contribution.IssueReference, *closeReason) {
 			approved = true
 		}
 		if approved && (len(snapshot.issue.Assignees) != 0 || len(foreignAuthors) == 0) {
+			s.status("PR #%d: linked issue %s qualifies (author assigned: %t, help wanted: %t, own claim: %t).",
+				s.event.number, key, snapshot.issue.HasAssignee(author), snapshot.issue.HasLabel(contribution.HelpWantedLabel), hasOwnClaim)
 			result := key
 			return &result, nil
+		}
+		switch {
+		case snapshot.issue.IsPullRequest || snapshot.issue.State != "open":
+			s.status("PR #%d: linked item %s is not an open issue.", s.event.number, key)
+		case len(snapshot.issue.Assignees) != 0:
+			s.status("PR #%d: linked issue %s is assigned to someone other than the PR author.", s.event.number, key)
+		case len(foreignAuthors) != 0:
+			s.status("PR #%d: linked issue %s is already claimed by %s.", s.event.number, key, joinNames(foreignAuthors))
+		default:
+			s.status("PR #%d: linked issue %s lacks an eligible claim or the %q label.", s.event.number, key, contribution.HelpWantedLabel)
 		}
 		var names []string
 		for _, assignee := range snapshot.issue.Assignees {

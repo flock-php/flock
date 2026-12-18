@@ -247,8 +247,11 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 
 	mux.HandleFunc("POST /v1/sites", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Path    string `json:"path"`
-			Name    string `json:"name"`
+			Path string `json:"path"`
+			Name string `json:"name"`
+			// Domain is the name the site is served as ("filament.ui-playground"; see config.SetDomain),
+			// instead of Name.
+			Domain  string `json:"domain"`
 			PHP     string `json:"php"`
 			Secured bool   `json:"secured"`
 		}
@@ -263,18 +266,33 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			if info, err := os.Stat(body.Path); err != nil || !info.IsDir() {
 				return invalid("%s is not a directory", body.Path)
 			}
-			name := body.Name
-			fromFolder := name == ""
-			if fromFolder {
-				name = filepath.Base(body.Path)
-			}
-			if !config.ValidSiteName(config.SiteName(name)) {
-				if fromFolder {
-					return invalid("%q can't be made into a site name — pass one: `flock link <name>`", name)
+			site := config.Site{Path: filepath.Clean(body.Path), PHP: body.PHP, Secured: body.Secured}
+			if body.Domain != "" {
+				if err := cfg.SetDomain(&site, body.Domain); err != nil {
+					return invalid("%s", err)
 				}
-				return invalid("%q can't be a site name: a site name is 1-63 characters of a-z, 0-9 and inner hyphens", name)
+			} else {
+				name := body.Name
+				fromFolder := name == ""
+				if fromFolder {
+					name = filepath.Base(body.Path)
+				}
+				if !config.ValidSiteName(config.SiteName(name)) {
+					if fromFolder {
+						return invalid("%q can't be made into a site name — pass one: `flock link <name>`", name)
+					}
+					return invalid("%q can't be a site name: a site name is 1-63 characters of a-z, 0-9 and inner hyphens", name)
+				}
+				site.Name = config.SiteName(name)
+				// Linked again, the site keeps its domain, as with `flock link`.
+				if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked && existing.Path == site.Path {
+					site.Domain = existing.Domain
+				}
 			}
-			if err := cfg.Upsert(config.Site{Name: config.SiteName(name), Path: filepath.Clean(body.Path), PHP: body.PHP, Secured: body.Secured}); err != nil {
+			if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked {
+				site.NoWorktrees = existing.NoWorktrees
+			}
+			if err := cfg.Upsert(site); err != nil {
 				return invalid("%v", err)
 			}
 			return nil
@@ -294,6 +312,8 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			// Root is the document root on this machine, relative to the project ("" lets the
 			// project's .flockrc or detection decide again).
 			Root *string `json:"root"`
+			// Worktrees is whether Flock serves and sets up the site's git worktrees.
+			Worktrees *bool `json:"worktrees"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -354,6 +374,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					return invalid("Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", site.Path)
 				}
 				cfg.SetReverb(&site, *body.Reverb)
+			}
+			if body.Worktrees != nil {
+				site.NoWorktrees = !*body.Worktrees
 			}
 			// A parked site becomes linked so its settings can be stored.
 			site.Parked = false
@@ -650,6 +673,8 @@ type SiteChange struct {
 	Worker  *string `json:"worker,omitempty"`
 	Reverb  *bool   `json:"reverb,omitempty"`
 	Root    *string `json:"root,omitempty"`
+	// Worktrees is whether Flock serves and sets up the site's git worktrees.
+	Worktrees *bool `json:"worktrees,omitempty"`
 }
 
 // Config fetches config.json plus the installed versions.
@@ -677,10 +702,11 @@ func (c *Client) SetServiceRunning(ctx context.Context, id string, on bool) ([]S
 	return out, err
 }
 
-// LinkSite serves dir (absolute) as a site; name defaults to the directory's name.
-func (c *Client) LinkSite(ctx context.Context, dir, name string) (Status, error) {
+// LinkSite serves dir (absolute) as a site: as domain when it's set ("filament.ui-playground"),
+// otherwise as <name>.test; name defaults to the directory's name.
+func (c *Client) LinkSite(ctx context.Context, dir, name, domain string) (Status, error) {
 	var out Status
-	err := c.send(ctx, http.MethodPost, "/v1/sites", map[string]string{"path": dir, "name": name}, &out)
+	err := c.send(ctx, http.MethodPost, "/v1/sites", map[string]string{"path": dir, "name": name, "domain": domain}, &out)
 	return out, err
 }
 

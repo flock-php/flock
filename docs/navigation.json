@@ -22,6 +22,8 @@
     "pages": [
       { "slug": "php", "title": "PHP" },
       { "slug": "node", "title": "Node.js" },
+      { "slug": "rust", "title": "Rust" },
+      { "slug": "go", "title": "Go" },
       { "slug": "project-versions", "title": "Per-project versions" }
     ]
   },

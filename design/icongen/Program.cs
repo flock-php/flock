@@ -3,10 +3,11 @@
 //
 //     dotnet run --project design/icongen
 //
-// Windows: windows/Flock.Tray/Assets/AppIcon.ico and Tray{,Stopped,Warning}.{Light,Dark}.ico, the
-// notification area icon for a light or dark taskbar, plus large .png copies for inside the
-// windows. macOS: macos/Resources/AppIcon.icns and MenuBar{,Stopped,Warning}{,@2x}.png, template
-// images that macOS tints for the menu bar itself.
+// Windows: windows/Flock.Tray/Assets/AppIcon.ico and Tray{,Warning,Stopped,Down}.{Light,Dark}.ico,
+// the notification area icon for a light or dark taskbar, plus large .png copies for inside the
+// windows. macOS: macos/Resources/AppIcon.icns, and MenuBar{,@2x}.png and LogoMark.png, template
+// images that macOS tints for the menu bar itself; the app draws the dots on them (LogoMark.swift).
+// Linux's tray icons are SVGs of their own (linux/data/icons).
 using SkiaSharp;
 using Svg.Skia;
 
@@ -24,8 +25,11 @@ var trayMarks = new Dictionary<string, string>
     ["Light"] = File.ReadAllText(Path.Combine(root, "design", "logo", "flock-logomark-light.svg")),
     ["Dark"] = File.ReadAllText(Path.Combine(root, "design", "logo", "flock-logomark-dark.svg")),
 };
-// Ember, the brand's "notice this now" color, for the warning badge.
+// The dot at the mark's lower right says what isn't as usual: ember, the brand's "notice this now"
+// color, for a warning; grey while Flock is stopped; red when it should run and doesn't.
 var ember = SKColor.Parse("#E8792B");
+var grey = SKColor.Parse("#8E8E93");
+var red = SKColor.Parse("#E5484D");
 var windowsAssets = Path.Combine(root, "windows", "Flock.Tray", "Assets");
 var macResources = Path.Combine(root, "macos", "Resources");
 Directory.CreateDirectory(macResources);
@@ -35,20 +39,19 @@ WriteIco(Path.Combine(windowsAssets, "AppIcon.ico"), [16, 20, 24, 32, 40, 48, 64
     size => Render(appIcon, size, size, 0));
 
 // Notification area: the light (teal) or dark (mint) logomark for a light or dark taskbar, at
-// every small-icon size from 100% to 300% scaling. Stopped is dimmed; a warning adds an ember
-// badge.
+// every small-icon size from 100% to 300% scaling, always the whole mark, with a dot by state.
 int[] traySizes = [16, 20, 24, 28, 32, 40, 48, 64];
+(string Name, SKColor? Dot)[] trayStates = [("Tray", null), ("TrayWarning", ember), ("TrayStopped", grey), ("TrayDown", red)];
 foreach (var (theme, mark) in trayMarks)
 {
-    WriteIco(Path.Combine(windowsAssets, $"Tray.{theme}.ico"), traySizes, size => Mark(mark, size, 1));
-    WriteIco(Path.Combine(windowsAssets, $"TrayStopped.{theme}.ico"), traySizes, size => Mark(mark, size, 0.45f));
-    WriteIco(Path.Combine(windowsAssets, $"TrayWarning.{theme}.ico"), traySizes, size => Badge(Mark(mark, size, 1), ember));
-
-    // Inside the app's windows (the panel's header): WinUI's Image shows an .ico's first, smallest
-    // image scaled up, so the windows get large PNGs instead (128 px: 32 points at 400%).
-    File.WriteAllBytes(Path.Combine(windowsAssets, $"Tray.{theme}.png"), Png(Mark(mark, 128, 1)));
-    File.WriteAllBytes(Path.Combine(windowsAssets, $"TrayStopped.{theme}.png"), Png(Mark(mark, 128, 0.45f)));
-    File.WriteAllBytes(Path.Combine(windowsAssets, $"TrayWarning.{theme}.png"), Png(Badge(Mark(mark, 128, 1), ember)));
+    foreach (var (name, dot) in trayStates)
+    {
+        SKBitmap Icon(int size) => dot is { } color ? Badge(Mark(mark, size, 1), color) : Mark(mark, size, 1);
+        WriteIco(Path.Combine(windowsAssets, $"{name}.{theme}.ico"), traySizes, Icon);
+        // Inside the app's windows (the panel's header): WinUI's Image shows an .ico's first, smallest
+        // image scaled up, so the windows get large PNGs instead (128 px: 32 points at 400%).
+        File.WriteAllBytes(Path.Combine(windowsAssets, $"{name}.{theme}.png"), Png(Icon(128)));
+    }
 }
 // The app icon in the windows (title bar, Setup, About): up to 72 points at 300%.
 File.WriteAllBytes(Path.Combine(windowsAssets, "AppIcon.png"), Png(Render(appIcon, 256, 256, 0)));
@@ -69,22 +72,14 @@ WriteIcns(Path.Combine(macResources, "AppIcon.icns"), size =>
     return bitmap;
 });
 
-// Menu bar: 18-point template images; macOS colors them for the menu bar's appearance.
-foreach (var (name, alpha, badge) in new[] { ("MenuBar", 1f, false), ("MenuBarStopped", 0.45f, false), ("MenuBarWarning", 1f, true) })
+// Menu bar: an 18-point template image; macOS colors it for the menu bar's appearance. The app
+// draws the state's dot on it.
+foreach (var (suffix, size) in new[] { ("", 18), ("@2x", 36) })
 {
-    foreach (var (suffix, size) in new[] { ("", 18), ("@2x", 36) })
-    {
-        var image = Mark(logomark, size, alpha);
-        if (badge)
-        {
-            image = Badge(image, SKColors.Black);
-        }
-        File.WriteAllBytes(Path.Combine(macResources, $"{name}{suffix}.png"), Png(image));
-    }
-    // Inside the app's windows (panel header, Settings): large enough for 64 points at 2x.
-    var large = Mark(logomark, 128, alpha);
-    File.WriteAllBytes(Path.Combine(macResources, name.Replace("MenuBar", "LogoMark") + ".png"), Png(badge ? Badge(large, SKColors.Black) : large));
+    File.WriteAllBytes(Path.Combine(macResources, $"MenuBar{suffix}.png"), Png(Mark(logomark, size, 1)));
 }
+// Inside the app's windows (panel header, Settings): large enough for 64 points at 2x.
+File.WriteAllBytes(Path.Combine(macResources, "LogoMark.png"), Png(Mark(logomark, 128, 1)));
 
 Console.WriteLine("icons written");
 
@@ -98,23 +93,23 @@ if (args is ["--preview", var previewPath])
         var mark = trayMarks[theme];
         foreach (var size in new[] { 16, 24, 32 })
         {
-            rows.Add((SKColor.Parse(background), [Mark(mark, size, 1), Mark(mark, size, 0.45f), Badge(Mark(mark, size, 1), ember)]));
+            rows.Add((SKColor.Parse(background), [Mark(mark, size, 1), Badge(Mark(mark, size, 1), ember), Badge(Mark(mark, size, 1), grey), Badge(Mark(mark, size, 1), red)]));
         }
     }
     foreach (var (background, tint) in new[] { ("#ECECEC", "#000000"), ("#2A2A2A", "#FFFFFF") })
     {
         var mark = logomark.Replace("#000000", tint);
-        rows.Add((SKColor.Parse(background), [Mark(mark, 18, 1), Mark(mark, 18, 0.45f), Badge(Mark(mark, 18, 1), SKColor.Parse(tint))]));
+        rows.Add((SKColor.Parse(background), [Mark(mark, 18, 1), Badge(Mark(mark, 18, 1), ember), Badge(Mark(mark, 18, 1), grey), Badge(Mark(mark, 18, 1), red)]));
     }
     rows.Add((SKColors.White, [Render(appIcon, 16, 16, 0), Render(appIcon, 32, 32, 0), Render(appIcon, 48, 48, 0)]));
 
     const int zoom = 4, cell = 48 * zoom + 16;
-    using var sheet = new SKBitmap(3 * cell, rows.Count * cell);
+    using var sheet = new SKBitmap(4 * cell, rows.Count * cell);
     using var canvas = new SKCanvas(sheet);
     for (var r = 0; r < rows.Count; r++)
     {
         using var fill = new SKPaint { Color = rows[r].Background };
-        canvas.DrawRect(0, r * cell, 3 * cell, cell, fill);
+        canvas.DrawRect(0, r * cell, 4 * cell, cell, fill);
         for (var c = 0; c < rows[r].Icons.Length; c++)
         {
             var icon = rows[r].Icons[c];

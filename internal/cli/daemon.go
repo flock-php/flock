@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"flock/internal/daemon"
+	"flock/internal/hosts"
 	"flock/internal/paths"
 )
 
@@ -38,6 +39,13 @@ func newDaemonCommand() *cobra.Command {
 				cmd.SetOut(f)
 				cmd.SetErr(f)
 			}
+			// The system starts the daemon at login or with the computer; while the user has Flock
+			// stopped, it doesn't run, and the service manager is told not to start it again.
+			if isStopped(root) {
+				cmd.Printf("flock daemon %s — Flock is stopped (`flock stop`), not starting; `flock start` starts it\n", Version)
+				stayStopped(root)
+				return nil
+			}
 			if watchdog {
 				return runWatchdog(cmd, logFile)
 			}
@@ -47,6 +55,10 @@ func newDaemonCommand() *cobra.Command {
 
 			cmd.Printf("flock daemon %s — API on %s\n", Version, paths.Socket(root))
 			refreshAfterUpgrade(cmd, root)
+			// Windows' hosts helper runs while Flock does: `flock stop` stops it again.
+			if err := hosts.StartHelper(); err != nil {
+				cmd.PrintErrln("warning:", err)
+			}
 
 			err = daemon.Run(ctx, daemon.Config{Root: root, Version: Version})
 			if errors.Is(err, daemon.ErrAlreadyRunning) {

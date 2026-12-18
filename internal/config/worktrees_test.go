@@ -118,6 +118,63 @@ func TestAllSitesServesWorktreesUnderTheirSite(t *testing.T) {
 	}
 }
 
+func TestAWorktreeIsServedUnderItsSitesOwnDomain(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "filament")
+	addWorktree(t, repo, filepath.Join(t.TempDir(), "filament-auth"), "filament-auth", "ref: refs/heads/feature/auth")
+	addWorktree(t, repo, filepath.Join(t.TempDir(), "filament-auth-2"), "filament-auth-2", "ref: refs/heads/feature_auth")
+
+	cfg := Default()
+	site := Site{Path: repo}
+	if err := cfg.SetDomain(&site, "filament.ui-playground"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Upsert(site); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, domain := range map[string]string{
+		"feature-auth.filament-ui-playground":   "feature-auth.filament.ui-playground.test",
+		"feature-auth-2.filament-ui-playground": "feature-auth-2.filament.ui-playground.test",
+	} {
+		wt, ok := cfg.FindSite(name)
+		if !ok || cfg.Domain(wt) != domain {
+			t.Errorf("%s is served at %s, want %s (found: %v)", name, cfg.Domain(wt), domain, ok)
+		}
+	}
+}
+
+func TestAWorktreeLeavesAnotherSitesDomainAlone(t *testing.T) {
+	for parent, want := range map[string]string{
+		"app":      "feature-2.app.test",
+		"app.team": "feature-2.app.team.test",
+	} {
+		repo := filepath.Join(t.TempDir(), "app")
+		cfg := Default()
+		// The other site is linked first: once the worktree is there, SetDomain refuses its domain.
+		for path, domain := range map[string]string{repo: parent, filepath.Join(t.TempDir(), "other"): "feature." + parent} {
+			site := Site{Path: path}
+			if err := cfg.SetDomain(&site, domain); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Upsert(site); err != nil {
+				t.Fatal(err)
+			}
+		}
+		addWorktree(t, repo, filepath.Join(t.TempDir(), "app-feature"), "app-feature", "ref: refs/heads/feature")
+
+		served := map[string]string{} // domain → site
+		for _, s := range cfg.AllSites() {
+			if other, ok := served[cfg.Domain(s)]; ok {
+				t.Errorf("%s: %s and %s are both served at %s", parent, other, s.Name, cfg.Domain(s))
+			}
+			served[cfg.Domain(s)] = s.Name
+		}
+		if len(served) != 3 || served[want] == "" {
+			t.Errorf("%s: the worktree should be served at %s: %v", parent, want, served)
+		}
+	}
+}
+
 func TestAWorktreeWinsOverTheSameSubdomainOfItsSite(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "acme")
@@ -136,5 +193,141 @@ func TestAWorktreeWinsOverTheSameSubdomainOfItsSite(t *testing.T) {
 	acme, _ := cfg.FindSite("acme")
 	if _, err := cfg.NormalizeDomain(acme, "api"); err == nil {
 		t.Error("adding a worktree's domain as a subdomain must be refused")
+	}
+}
+
+func TestAStoredWorktreeEntryMatchesThroughASymlink(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "acme")
+	target := filepath.Join(dir, "target")
+	link := filepath.Join(dir, "link")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links can't be made here: %v", err)
+	}
+	// git records the real path (macOS: /private/tmp/...), the entry the path it was given (/tmp/...).
+	addWorktree(t, repo, filepath.Join(target, "auth"), "auth", "ref: refs/heads/feature/auth")
+	addWorktree(t, repo, filepath.Join(link, "bisect"), "bisect", "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+
+	cfg := Default()
+	if err := cfg.Upsert(Site{Name: "acme", Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SetWorktreeEntry(WorktreeEntry{Path: filepath.Join(link, "auth"), Site: "acme", Slug: "login"})
+	cfg.SetWorktreeEntry(WorktreeEntry{Path: filepath.Join(target, "bisect"), Site: "acme", Slug: "hunt"})
+
+	var names []string
+	for _, s := range cfg.AllSites() {
+		names = append(names, s.Name)
+	}
+
+	if got, want := strings.Join(names, " "), "acme hunt.acme login.acme"; got != want {
+		t.Fatalf("sites = %s, want %s", got, want)
+	}
+	if e, ok := cfg.WorktreeEntry(filepath.Join(target, "auth")); !ok || e.Slug != "login" {
+		t.Errorf("WorktreeEntry through the real path = %+v, %t", e, ok)
+	}
+}
+
+func TestTheFirstStoredWorktreeEntryOfAFolderWins(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "acme")
+	target := filepath.Join(dir, "target")
+	link := filepath.Join(dir, "link")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links can't be made here: %v", err)
+	}
+	addWorktree(t, repo, filepath.Join(target, "auth"), "auth", "ref: refs/heads/feature/auth")
+
+	cfg := Default()
+	if err := cfg.Upsert(Site{Name: "acme", Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	// Both are the worktree's folder: the first through the symlink, the second by its own path.
+	cfg.Worktrees = []WorktreeEntry{
+		{Path: filepath.Join(link, "auth"), Site: "acme", Slug: "first"},
+		{Path: filepath.Join(target, "auth"), Site: "acme", Slug: "second"},
+	}
+
+	var names []string
+	for _, s := range cfg.AllSites() {
+		names = append(names, s.Name)
+	}
+
+	if got, want := strings.Join(names, " "), "acme first.acme"; got != want {
+		t.Errorf("sites = %s, want %s", got, want)
+	}
+	if e, ok := cfg.WorktreeEntry(filepath.Join(target, "auth")); !ok || e.Slug != "first" {
+		t.Errorf("WorktreeEntry = %+v, %t", e, ok)
+	}
+}
+
+func TestNoWorktreesSkipsAutomaticDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	muted := filepath.Join(dir, "muted")
+	addWorktree(t, muted, filepath.Join(dir, "muted-feat"), "muted-feat", "ref: refs/heads/feat/one")
+	addWorktree(t, muted, filepath.Join(dir, "muted-two"), "muted-two", "ref: refs/heads/feat/two")
+
+	active := filepath.Join(dir, "active")
+	addWorktree(t, active, filepath.Join(dir, "active-feat"), "active-feat", "ref: refs/heads/feat/one")
+
+	cfg := Default()
+	if err := cfg.Upsert(Site{Name: "muted", Path: muted, NoWorktrees: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Upsert(Site{Name: "active", Path: active}); err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, s := range cfg.AllSites() {
+		names = append(names, s.Name)
+	}
+	if got, want := strings.Join(names, " "), "active feat-one.active muted"; got != want {
+		t.Fatalf("sites = %q, want %q", got, want)
+	}
+	if _, ok := cfg.SiteForDir(filepath.Join(dir, "muted-feat")); ok {
+		t.Error("worktree of NoWorktrees site should not be served")
+	}
+}
+
+func TestNoWorktreesExcludesParkedWorktreesButKeepsLinkedAndUnrelated(t *testing.T) {
+	parked := t.TempDir()
+	muted := filepath.Join(parked, "muted")
+	wtParked := filepath.Join(parked, "muted-wt")
+	wtLinked := filepath.Join(parked, "muted-linked")
+	unrelated := filepath.Join(parked, "other")
+	if err := os.MkdirAll(unrelated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addWorktree(t, muted, wtParked, "muted-wt", "ref: refs/heads/feat/parked")
+	addWorktree(t, muted, wtLinked, "muted-linked", "ref: refs/heads/feat/linked")
+
+	cfg := Default()
+	cfg.Parked = []string{parked}
+	if err := cfg.Upsert(Site{Name: "muted", Path: muted, NoWorktrees: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Upsert(Site{Name: "explicit", Path: wtLinked}); err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, s := range cfg.AllSites() {
+		names = append(names, s.Name)
+	}
+	if got, want := strings.Join(names, " "), "explicit muted other"; got != want {
+		t.Fatalf("sites = %q, want %q", got, want)
+	}
+	if _, ok := cfg.SiteForDir(wtParked); ok {
+		t.Error("parked worktree of NoWorktrees site should not be served")
+	}
+	if s, ok := cfg.SiteForDir(wtLinked); !ok || s.Name != "explicit" {
+		t.Errorf("explicitly linked worktree = %+v (ok=%v), want explicit", s, ok)
 	}
 }

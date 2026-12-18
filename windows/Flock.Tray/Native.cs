@@ -109,6 +109,10 @@ internal static partial class Native
     /// <summary>A plain error dialog, for when WinUI itself could not start.</summary>
     public static void ShowError(string caption, string text) => MessageBox(IntPtr.Zero, text, caption, 0x10 /* MB_ICONERROR */);
 
+    /// <summary>Asks a yes/no question about something that went wrong; true for Yes.</summary>
+    public static bool Confirm(string caption, string text) =>
+        MessageBox(IntPtr.Zero, text, caption, 0x4 /* MB_YESNO */ | 0x30 /* MB_ICONWARNING */ | 0x100 /* MB_DEFBUTTON2 */) == 6 /* IDYES */;
+
     // Signatures
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

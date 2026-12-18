@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
-<title>{{html .Host}} · {{if eq (placeholder "http.vars.flock_node_state") "failed"}}Didn&rsquo;t start{{else if placeholder "http.vars.flock_node_site"}}Starting{{else if placeholder "http.vars.flock_down_site"}}Not running{{else if placeholder "http.vars.flock_php_state"}}Needs PHP{{else if placeholder "http.vars.flock_root_site"}}No document root{{else if placeholder "http.vars.flock_site"}}Not secured{{else}}Not linked{{end}} · Flock</title>
+<title>{{html .Host}} · {{if eq (placeholder "http.vars.flock_dev_state") "failed"}}Didn&rsquo;t start{{else if eq (placeholder "http.vars.flock_dev_phase") "installing"}}Installing{{else if eq (placeholder "http.vars.flock_dev_phase") "compiling"}}Building{{else if eq (placeholder "http.vars.flock_dev_phase") "build-failed"}}Build failed{{else if placeholder "http.vars.flock_dev_site"}}Starting{{else if placeholder "http.vars.flock_down_site"}}Not running{{else if placeholder "http.vars.flock_php_state"}}Needs PHP{{else if placeholder "http.vars.flock_root_site"}}No document root{{else if placeholder "http.vars.flock_site"}}Not secured{{else}}Not linked{{end}} · Flock</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%230f172a'/%3E%3Cg fill='%23effcfd' transform='translate(1 0) scale(.9) translate(0 1)'%3E%3Ccircle cx='30.4' cy='13.8' r='4.8'/%3E%3Cpath d='M33.4 9.8Q40.2 6.2 46.6 5.8 41 8.4 35.2 13.2ZM29.4 30.6 45 19.6 31.4 25.4ZM25.6 17.4C23.6 25 21.4 30.6 19.4 35L15.8 39.8 21.2 41.6 22 38.6C26 35 29.2 30.8 31.8 24.4 33 21.4 33.6 18.8 33 16.8ZM24.55 18.36C24.27 15.27 21.69 13.44 19.47 13.19 15.28 10.45 8.88 7.47 3.75 5.07L7.19 12.76 8.69 16.9 11.07 20.5 14.25 23.39 18.3 25.75 25.3 29.79Z'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 /*
@@ -168,6 +168,24 @@ h1 {
 .waiting::before { content: ''; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--signal); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .waiting::before { animation: none; } }
+.elapsed { margin-left: 0.75rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
+
+/* A Rust or Go app being compiled: what is built right now, how far the build is, and its output. */
+.build { margin: 2rem auto 0; max-width: 38rem; text-align: left; }
+.build .waiting { margin-top: 1.25rem; }
+.build-status { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-family: var(--mono); font-size: 0.8125rem; color: var(--muted); }
+.build-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.build-what::before { content: ''; display: inline-block; margin-right: 0.5rem; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--signal); vertical-align: 0.05em; animation: pulse 1.4s ease-in-out infinite; }
+.build-count { flex: none; font-variant-numeric: tabular-nums; }
+.build-bar { margin-top: 0.75rem; height: 0.375rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+.build-bar span { display: block; height: 100%; border-radius: inherit; background: var(--signal); transition: width 0.6s ease; }
+.build-bar-unknown span { width: 30%; animation: sweep 1.6s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.build-output { margin-top: 1.25rem; font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+.build-output summary { cursor: pointer; width: fit-content; }
+.build-output summary:hover { color: var(--ink); }
+.build-output pre { margin: 0.75rem 0 0; padding: 0.875rem 1rem; max-height: 18rem; overflow: auto; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--surface-fill); color: var(--ink-soft); font: inherit; line-height: 1.6; white-space: pre; }
+@media (prefers-reduced-motion: reduce) { .build-what::before, .build-bar-unknown span { animation: none; } .build-bar span { transition: none; } }
 
 .steps {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem;
@@ -274,11 +292,22 @@ footer code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-sof
 {{$rootFile := placeholder "http.vars.flock_root_file"}}
 {{$rootSuggestions := list}}{{with placeholder "http.vars.flock_root_suggestions"}}{{$rootSuggestions = splitList "|" .}}{{end}}
 {{$rootPick := "<folder>"}}{{if $rootSuggestions}}{{$rootPick = first $rootSuggestions}}{{end}}
-{{/* Set for a Node.js site whose dev server doesn't answer yet: its name, the server's state
+{{/* Set for a Node.js, Rust or Go site whose dev server doesn't answer yet: its name, the server's state
      (sleeping, starting, failed) and why it failed. */}}
-{{$nodeSite := placeholder "http.vars.flock_node_site"}}
-{{$nodeState := placeholder "http.vars.flock_node_state"}}
-{{$nodeProblem := placeholder "http.vars.flock_node_problem"}}
+{{$nodeSite := placeholder "http.vars.flock_dev_site"}}
+{{$nodeState := placeholder "http.vars.flock_dev_state"}}
+{{$nodeProblem := placeholder "http.vars.flock_dev_problem"}}
+{{/* What a starting server waits for (installing, compiling, build-failed), and how far a build is.
+     The site's type says what is installed and compiled: Rust and its crates, or Go and its packages. */}}
+{{$nodeLang := "Rust"}}{{$nodeUnits := "crates"}}{{$nodeFirst := "takes a few minutes"}}
+{{if eq (placeholder "http.vars.flock_dev_kind") "go"}}{{$nodeLang = "Go"}}{{$nodeUnits = "packages"}}{{$nodeFirst = "can take a minute or two"}}{{end}}
+{{$nodePhase := placeholder "http.vars.flock_dev_phase"}}
+{{$nodeDetail := placeholder "http.vars.flock_dev_detail"}}
+{{$nodeCount := placeholder "http.vars.flock_dev_count"}}
+{{$nodeTotal := placeholder "http.vars.flock_dev_total"}}
+{{$nodePercent := placeholder "http.vars.flock_dev_percent"}}
+{{$nodeElapsed := placeholder "http.vars.flock_dev_elapsed"}}
+{{$nodeOutput := placeholder "http.vars.flock_dev_output"}}
 {{/* Set for a proxy whose server doesn't answer: its name and its upstream (without http://). */}}
 {{$downSite := placeholder "http.vars.flock_down_site"}}
 {{$downUpstream := placeholder "http.vars.flock_down_upstream"}}
@@ -332,24 +361,78 @@ footer code { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-sof
 
     <section class="hero">
         <div class="wrap">
-{{if and $nodeSite (eq $nodeState "failed")}}
+{{if $nodeSite}}
+            <div data-live>
+{{if eq $nodeState "failed"}}
             <div class="eyebrow">Didn&rsquo;t start</div>
             <h1>The dev server stopped.</h1>
             <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
             <p class="lead">
-                Flock runs <code>npm run dev</code> for <strong>{{html $nodeSite}}</strong>, but it exited{{if $nodeProblem}}: {{html $nodeProblem}}{{end}}.
+                Flock runs the dev server of <strong>{{html $nodeSite}}</strong>, but it exited{{if $nodeProblem}}: {{html $nodeProblem}}{{end}}.
                 Its output is in Flock, or <code>flock logs {{html $nodeSite}}</code>. Flock tries again in a moment.
             </p>
             <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Your app shows here as soon as it answers&hellip;</p>
-{{else if $nodeSite}}
+{{else if eq $nodePhase "installing"}}
+            <div class="eyebrow">Installing</div>
+            <h1>Installing {{$nodeLang}}&hellip;</h1>
+            <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
+            <p class="lead">
+                <strong>{{html $nodeSite}}</strong> is a {{$nodeLang}} app. Flock is downloading {{$nodeLang}} and the Laravel CLI, which it does once.
+                Then it compiles the app and starts it.
+            </p>
+            <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Downloading {{$nodeLang}} and the Laravel CLI&hellip;{{if $nodeElapsed}} <span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</p>
+{{else if eq $nodePhase "compiling"}}
+            <div class="eyebrow">Building</div>
+            <h1>Compiling the app&hellip;</h1>
+            <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
+            <p class="lead">
+{{if $nodeTotal}}
+                <strong>{{html $nodeSite}}</strong> is a {{$nodeLang}} app, and it is compiled before it starts. The first build {{$nodeFirst}};
+                after that, only what changed is built again.
+{{else}}
+                Flock is building <strong>{{html $nodeSite}}</strong> again, with what changed. This page shows the app as soon as it answers.
+{{end}}
+            </p>
+            <div class="build" data-wait data-page="node-{{html $nodeState}}">
+                <div class="build-status">
+                    <span class="build-what">{{if $nodeDetail}}{{if $nodeCount}}Compiling {{end}}{{html $nodeDetail}}{{else}}Getting ready{{end}}&hellip;</span>
+                    <span class="build-count">{{if and $nodeCount $nodeTotal}}{{html $nodeCount}} of about {{html $nodeTotal}} {{$nodeUnits}}{{else if $nodeCount}}{{html $nodeCount}} compiled{{end}}{{if $nodeElapsed}}<span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</span>
+                </div>
+                <div class="build-bar{{if not $nodePercent}} build-bar-unknown{{end}}" role="progressbar" aria-label="Build progress"{{if $nodePercent}} aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{html $nodePercent}}"{{end}}><span{{if $nodePercent}} style="width: {{html $nodePercent}}%"{{end}}></span></div>
+{{if $nodeOutput}}
+                <details class="build-output">
+                    <summary>Build output</summary>
+                    <pre>{{html $nodeOutput}}</pre>
+                </details>
+{{end}}
+            </div>
+{{else if eq $nodePhase "build-failed"}}
+            <div class="eyebrow">Build failed</div>
+            <h1>The app didn&rsquo;t compile.</h1>
+            <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
+            <p class="lead">
+                Fix the error below and save: <strong>{{html $nodeSite}}</strong> is built again by itself, and this page shows the app once it answers.
+            </p>
+            <div class="build" data-wait data-page="node-{{html $nodeState}}">
+{{if $nodeOutput}}
+                <details class="build-output" open>
+                    <summary>Build output</summary>
+                    <pre>{{html $nodeOutput}}</pre>
+                </details>
+{{end}}
+                <p class="waiting">Waiting for a change to the code&hellip;</p>
+            </div>
+{{else}}
             <div class="eyebrow">Starting</div>
             <h1>Starting the dev server&hellip;</h1>
             <div class="host"><span class="scheme">{{if .Req.TLS}}https{{else}}http{{end}}://</span><span class="name">{{html .Host}}</span><span class="code">503</span></div>
             <p class="lead">
-                <strong>{{html $nodeSite}}</strong> is a Node.js app. Flock starts its dev server when it&rsquo;s visited,
+                Flock starts the dev server of <strong>{{html $nodeSite}}</strong> when it&rsquo;s visited,
                 and this page shows the app as soon as it answers.
             </p>
-            <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Waiting for the dev server&hellip;</p>
+            <p class="waiting" data-wait data-page="node-{{html $nodeState}}">Waiting for the dev server&hellip;{{if $nodeElapsed}} <span class="elapsed">{{html $nodeElapsed}}</span>{{end}}</p>
+{{end}}
+            </div>
 {{else if $downSite}}
             <div class="eyebrow">Not running</div>
             <h1>Nothing answers at {{html $downUpstream}} yet.</h1>
@@ -590,7 +673,51 @@ var wait = function () {
     var again = function () {
         if (++tries < 300) setTimeout(check, 2000);
     };
+    // A dev server's page is kept up to date in place: what it waits for (a build, and how far it
+    // is) changes while its state stays the same.
+    var live = document.querySelector('[data-live]');
+    var refresh = function () {
+        fetch(location.href, { cache: 'no-store' }).then(function (response) {
+            var page = response.headers.get('X-Flock-Page');
+            if (!page || page.indexOf('node-') !== 0) return location.reload();
+            return response.text().then(function (html) {
+                var doc = new DOMParser().parseFromString(html, 'text/html');
+                var fresh = doc.querySelector('[data-live]');
+                if (!fresh) return location.reload();
+                // The build output stays open, and scrolled where it was (at its end, by default).
+                var output = live.querySelector('.build-output');
+                var pre = output && output.querySelector('pre');
+                var open = output && output.open;
+                var atEnd = !pre || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+                var top = pre ? pre.scrollTop : 0;
+                live.innerHTML = fresh.innerHTML;
+                output = live.querySelector('.build-output');
+                if (output) {
+                    // Opening it again isn't the reader opening it: it stays scrolled where it was.
+                    if (open && !output.open) {
+                        output.setAttribute('data-restored', '');
+                        output.open = true;
+                    }
+                    pre = output.querySelector('pre');
+                    if (pre) pre.scrollTop = atEnd ? pre.scrollHeight : top;
+                }
+                document.title = doc.title || document.title;
+                again();
+            });
+        }).catch(again);
+    };
+    // A build's output shows its end: where cargo is, or what went wrong.
+    var showEnd = function () {
+        document.querySelectorAll('.build-output pre').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; });
+    };
+    document.addEventListener('toggle', function (event) {
+        if (!event.target.classList || !event.target.classList.contains('build-output')) return;
+        if (event.target.hasAttribute('data-restored')) return event.target.removeAttribute('data-restored');
+        showEnd();
+    }, true);
+    showEnd();
     var check = function () {
+        if (live) return refresh();
         fetch(location.href, { method: 'HEAD', cache: 'no-store' }).then(function (response) {
             var page = response.headers.get('X-Flock-Page');
             // A dev server that keeps failing starts again in between: only a failure is news.
@@ -606,7 +733,7 @@ document.querySelectorAll('a[data-wait]').forEach(function (link) {
         wait();
     });
 });
-if (document.querySelector('p[data-wait]')) wait();
+if (document.querySelector('[data-wait]:not(a)')) wait();
 </script>
 </body>
 </html>

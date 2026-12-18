@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"flock/internal/fsutil"
 )
 
 // Global packages (`npm install -g`) and an updated npm live outside the version directories, in
@@ -125,14 +126,7 @@ func LinkCurrent(root, major string) error {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return err
 	}
-	link := CurrentGlobalDir(root)
-	if dest, err := os.Readlink(link); err == nil && filepath.Clean(dest) == filepath.Clean(target) {
-		return nil
-	}
-	if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return symlinkDir(target, link)
+	return fsutil.LinkDir(target, CurrentGlobalDir(root))
 }
 
 // npmRegistry is npm's own package document (abbreviated: versions with their engines).

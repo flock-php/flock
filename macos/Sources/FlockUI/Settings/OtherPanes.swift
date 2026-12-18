@@ -255,6 +255,11 @@ private struct UninstallSheet: View {
         get { outputState.wrappedValue }
         nonmutating set { outputState.wrappedValue = newValue }
     }
+    private let declinedState = State<Bool>(initialValue: false)
+    private var declined: Bool {
+        get { declinedState.wrappedValue }
+        nonmutating set { declinedState.wrappedValue = newValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -297,7 +302,7 @@ private struct UninstallSheet: View {
 
             case .failed:
                 Text("about.uninstalling_didnt_finish").font(.headline)
-                Text(output.contains("administrator permission was declined")
+                Text(declined
                     ? "about.password_prompt_was_cancelled_so"
                     : "setup.failed")
                     .fixedSize(horizontal: false, vertical: true)
@@ -327,6 +332,7 @@ private struct UninstallSheet: View {
             }
         }
         output = result.output
+        declined = result.permissionDeclined
         stage = result.ok ? .done : .failed
     }
 

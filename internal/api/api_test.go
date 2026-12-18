@@ -30,7 +30,9 @@ type fakeBackend struct {
 	catalog *catalog.Manager
 	root    string
 	sites   []SiteStatus
-	php     *php.Manager
+	// shutdowns counts Shutdown calls.
+	shutdowns int
+	php       *php.Manager
 
 	pg         *postgres.Manager
 	frankenphp *frankenphp.Manager
@@ -82,6 +84,7 @@ func (f *fakeBackend) RemoveWorktree(context.Context, string, bool) (string, err
 
 func (f *fakeBackend) Status() Status      { return Status{Sites: f.sites} }
 func (f *fakeBackend) Reload() error       { return nil }
+func (f *fakeBackend) Shutdown()           { f.shutdowns++ }
 func (f *fakeBackend) Root() string        { return f.root }
 func (f *fakeBackend) ReleasePHP(string)   {}
 func (f *fakeBackend) Services() []Service { return []Service{} }
@@ -125,6 +128,18 @@ func call(t *testing.T, method, url, token, body string) (*http.Response, string
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	return resp, string(data)
+}
+
+func TestShutdownAnswersAndStopsTheDaemon(t *testing.T) {
+	backend := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, backend, "")
+
+	if resp, _ := call(t, "POST", srv.URL+"/v1/shutdown", "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown: %d", resp.StatusCode)
+	}
+	if backend.shutdowns != 1 {
+		t.Fatalf("want 1 shutdown, got %d", backend.shutdowns)
+	}
 }
 
 func TestTokenIsRequiredWhenConfigured(t *testing.T) {
@@ -348,6 +363,23 @@ func TestSiteAndParkedEndpoints(t *testing.T) {
 		t.Fatalf("an unusable explicit name must be rejected with the rule, got %d %s", resp.StatusCode, body)
 	}
 
+	other := t.TempDir()
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(other)+`,"domain":"filament.ui-playground.test"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link with a domain: %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("filament-ui-playground"); !ok || site.Path != other || site.Domain != "filament.ui-playground.test" {
+		t.Fatalf("site not linked with its domain: %+v", b.config(t).Sites)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(project)+`,"domain":"filament.ui-playground"}`); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already named") {
+		t.Fatalf("a domain another site has must be rejected, got %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(other)+`,"name":"filament-ui-playground"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link again: %d %s", resp.StatusCode, body)
+	}
+	if site, _ := b.config(t).FindSite("filament-ui-playground"); site.Domain != "filament.ui-playground.test" {
+		t.Fatalf("a site linked again must keep its domain: %+v", site)
+	}
+
 	parent := filepath.Dir(project)
 	if resp, body := call(t, "POST", srv.URL+"/v1/parked", "", `{"path":`+jsonString(parent)+`}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("park: %d %s", resp.StatusCode, body)
@@ -360,6 +392,50 @@ func TestSiteAndParkedEndpoints(t *testing.T) {
 	}
 	if resp, _ := call(t, "DELETE", srv.URL+"/v1/parked", "", `{"path":`+jsonString(parent)+`}`); resp.StatusCode != http.StatusOK || len(b.config(t).Parked) != 0 {
 		t.Fatalf("unpark: %d %v", resp.StatusCode, b.config(t).Parked)
+	}
+}
+
+func TestRelinkPreservesNoWorktreesWhenPathChanges(t *testing.T) {
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+	first, second := t.TempDir(), t.TempDir()
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(first)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "PATCH", srv.URL+"/v1/sites/app", "", `{"worktrees":false}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(second)+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("relink: %d %s", resp.StatusCode, body)
+	}
+	if site, ok := b.config(t).FindSite("app"); !ok || site.Path != second || !site.NoWorktrees {
+		t.Fatalf("relinked site lost setting: %+v", site)
+	}
+}
+
+func TestPatchTurnsASitesWorktreesOffAndOn(t *testing.T) {
+	b := &fakeBackend{root: t.TempDir()}
+	srv := serve(t, b, "")
+
+	if resp, body := call(t, "POST", srv.URL+"/v1/sites", "", `{"path":`+jsonString(t.TempDir())+`,"name":"app"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("link: %d %s", resp.StatusCode, body)
+	}
+	// Each change, and whether the site's worktrees are off after it: another setting keeps it.
+	for _, step := range []struct {
+		body string
+		off  bool
+	}{
+		{`{"worktrees":false}`, true},
+		{`{"secured":true}`, true},
+		{`{"worktrees":true}`, false},
+	} {
+		if resp, body := call(t, "PATCH", srv.URL+"/v1/sites/app", "", step.body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("patch %s: %d %s", step.body, resp.StatusCode, body)
+		}
+		if site, _ := b.config(t).FindSite("app"); site.NoWorktrees != step.off {
+			t.Errorf("after %s: NoWorktrees = %v, want %v", step.body, site.NoWorktrees, step.off)
+		}
 	}
 }
 

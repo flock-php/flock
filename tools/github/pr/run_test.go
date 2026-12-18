@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -128,8 +129,15 @@ func TestRunReleasesClaimAfterGateClosesStillLinkedPullRequest(t *testing.T) {
 	}))
 	defer closeServer()
 
-	if err := Run(context.Background(), client, "owner", "repo", testPullRequestEvent("synchronize", 1, false), io.Discard); err != nil {
+	var output strings.Builder
+	if err := Run(context.Background(), client, "owner", "repo", testPullRequestEvent("synchronize", 1, false), &output); err != nil {
 		t.Fatalf("Run() error = %v", err)
+	}
+	closing := strings.Index(output.String(), "closing because no linked issue qualifies")
+	releasing := strings.Index(output.String(), "releasing claim for issue repo#9")
+	applied := strings.Index(output.String(), "set pull request state to closed")
+	if closing < 0 || releasing <= closing || applied <= releasing {
+		t.Fatalf("expected gate and release reasons before the write result; output = %q", output.String())
 	}
 	closeIndex, releaseIndex := -1, -1
 	for index, log := range logs {

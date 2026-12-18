@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +26,7 @@ import (
 	"flock/internal/dns"
 	"flock/internal/dumps"
 	"flock/internal/frankenphp"
+	"flock/internal/golang"
 	"flock/internal/hosts"
 	"flock/internal/mail"
 	"flock/internal/node"
@@ -37,7 +37,9 @@ import (
 	"flock/internal/postgres"
 	"flock/internal/project"
 	"flock/internal/reverb"
+	"flock/internal/rust"
 	"flock/internal/share"
+	"flock/internal/sitetype"
 	"flock/internal/supervisor"
 	"flock/internal/web"
 	"flock/internal/worktree"
@@ -64,7 +66,9 @@ type daemon struct {
 	root      string
 	version   string
 	startedAt time.Time
-	procs     *supervisor.Supervisor
+	// stop ends Run, as a termination signal does (see Shutdown).
+	stop  context.CancelFunc
+	procs *supervisor.Supervisor
 
 	// reloadMu serialises reloads (API requests and the retry loop); mutateMu serialises config edits.
 	reloadMu sync.Mutex
@@ -78,6 +82,11 @@ type daemon struct {
 	php       *php.Manager
 	// binaries is the manifest of prebuilt packages for the configured channel, shared by the managers.
 	binaries *binaries.Catalog
+	// rust is the install of Rust and the Laravel CLI for the first Laravel for Rust site, golang
+	// the one of Go and the Laravel CLI for the first Laravel for Go site.
+	installs toolInstalls
+	// laravel keeps the Laravel CLI installed and current.
+	laravel laravelCLI
 	// frankenphp installs FrankenPHP builds; restarts counts RestartSite calls per site (see
 	// frankenphp.Site.Restart), reverbRestarts RestartReverb calls (see reverb.Site.Restart).
 	frankenphp     *frankenphp.Manager
@@ -105,7 +114,7 @@ type daemon struct {
 	proxies  []api.ProxyStatus
 	probe    serverProbe // what answers at the proxies' upstreams
 	runs     proxyRuns   // the proxies' commands Flock started (see StartProxy)
-	node     nodeRuns    // the Node.js sites' dev servers (see wakeNode)
+	dev      devRuns     // the Node.js sites' dev servers (see wakeDev)
 	warnings []string
 	problems map[string]string // why an installed catalog service isn't running, by id
 	// breakpoints finds PhpStorm breakpoints; breakpointSites is what the last reload found, by site path.
@@ -287,7 +296,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 
-	d := &daemon{root: cfg.Root, version: cfg.Version, startedAt: time.Now(), procs: supervisor.New(), leaves: certs.NewLeaves(), restarts: map[string]int{},
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	d := &daemon{root: cfg.Root, version: cfg.Version, startedAt: time.Now(), stop: stop, procs: supervisor.New(), leaves: certs.NewLeaves(), restarts: map[string]int{},
 		reverbRestarts: map[string]int{}}
 	defer d.shutdown()
 
@@ -308,7 +319,7 @@ func Run(ctx context.Context, cfg Config) error {
 	d.catalog = catalog.NewManager(cfg.Root, catalog.Kinds(runtime.GOOS), d.binaries, d.Mutate)
 	go d.catalog.Run(ctx)
 	d.worktrees = worktree.NewManager(cfg.Root)
-	go d.sleepNodeSites(ctx, nodeIdle, nodeSleepCheck)
+	go d.sleepDevSites(ctx, devIdle, devSleepCheck)
 	d.shares = share.NewManager(cfg.Root, d.binaries)
 	d.shares.Changed = func() {
 		if err := d.reload(); err != nil {
@@ -328,6 +339,13 @@ func Run(ctx context.Context, cfg Config) error {
 	// The first run installs the default PHP and Node.js once a manifest arrives (reload already
 	// started it from the cached one).
 	d.binaries.OnChange(d.ensureDefaults)
+	// The Laravel CLI comes with Flock too, and is kept at the newest the channel has.
+	d.binaries.OnChange(d.ensureLaravelCLI)
+	d.ensureLaravelCLI()
+	// Toolchains installed before their current link existed get it.
+	for _, pkg := range []string{rust.Toolchain, rust.CLI, golang.Toolchain} {
+		_ = rust.LinkCurrent(d.root, pkg)
+	}
 
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -350,7 +368,14 @@ func Run(ctx context.Context, cfg Config) error {
 	} else {
 		tcpServer := &http.Server{Handler: api.NewHandler(d, tcp.token), ReadHeaderTimeout: 5 * time.Second}
 		go func() { _ = tcpServer.Serve(tcp.ln) }()
-		defer tcpServer.Close()
+		// Answers first: a shutdown asked for over this listener still gets its reply.
+		defer func() {
+			drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if tcpServer.Shutdown(drain) != nil {
+				_ = tcpServer.Close()
+			}
+		}()
 		defer os.Remove(api.InfoFile(d.root))
 	}
 
@@ -425,7 +450,9 @@ var projectWatchInterval = 3 * time.Second
 // projectFiles fingerprints the sites, so folders added to or removed from a parked path count,
 // their project files (.flockrc, .nvmrc, .node-version, also in parent directories) by size and
 // modification time, which of the files that decide their document root exist, and whether the
-// project has Laravel Reverb, so installing it offers Reverb without another change.
+// project has Laravel Reverb, so installing it offers Reverb without another change. Also whether
+// the worktrees kept for a site whose worktrees are off still exist: they aren't among the sites,
+// and one whose folder is gone is forgotten (see syncWorktrees).
 func (d *daemon) projectFiles() string {
 	d.mu.Lock()
 	cfg := d.cfg
@@ -435,7 +462,9 @@ func (d *daemon) projectFiles() string {
 	}
 	var b strings.Builder
 	seen := map[string]bool{}
-	for _, site := range cfg.AllSites() {
+	sites := cfg.AllSites()
+	find := config.SitesByName(sites)
+	for _, site := range sites {
 		fmt.Fprintf(&b, "site %s %s reverb=%t\n", site.Name, site.Path, reverb.Installed(site.Path))
 		for _, file := range project.Files(site.Path) {
 			if seen[file] {
@@ -452,8 +481,8 @@ func (d *daemon) projectFiles() string {
 			}
 		}
 		// The settings files and the Caddy directives they name (see siteHandlers).
-		files := project.SettingsFiles(cfg, site)
-		if file, _, _ := project.CaddyFile(cfg, site); file != "" {
+		files := project.SettingsFiles(find, site)
+		if file, _, _ := project.CaddyFile(find, site); file != "" {
 			files = append(files, file)
 		}
 		for _, file := range files {
@@ -462,14 +491,21 @@ func (d *daemon) projectFiles() string {
 			}
 		}
 	}
+	for _, e := range cfg.Worktrees {
+		if parent, ok := find(e.Site); ok && parent.NoWorktrees {
+			_, err := os.Stat(e.Path)
+			fmt.Fprintf(&b, "worktree %s gone=%t\n", e.Path, err != nil)
+		}
+	}
 	return b.String()
 }
 
 // siteHandlers reads the Caddy directives a site's flock.yml or flock.local.yml names with
 // `caddyfile:` (see project.CaddyFile) and checks them in ws, the site as it is served. A problem
-// is a warning: the site is served without them, and the other sites aren't affected.
-func siteHandlers(cfg *config.Config, site config.Site, ws web.Site) (handlers, problem string) {
-	file, from, err := project.CaddyFile(cfg, site)
+// is a warning: the site is served without them, and the other sites aren't affected. find looks
+// the site of a worktree up by name.
+func siteHandlers(find func(name string) (config.Site, bool), site config.Site, ws web.Site) (handlers, problem string) {
+	file, from, err := project.CaddyFile(find, site)
 	if err != nil {
 		return "", fmt.Sprintf("caddyfile: %s: %v", site.Name, err)
 	}
@@ -511,6 +547,9 @@ func (d *daemon) breakpointsChanged() bool {
 
 // Reload implements api.Backend.
 func (d *daemon) Reload() error { return d.reload() }
+
+// Shutdown implements api.Backend: Run stops everything and returns, and the daemon exits cleanly.
+func (d *daemon) Shutdown() { d.stop() }
 
 // Root implements api.Backend.
 func (d *daemon) Root() string { return d.root }
@@ -567,11 +606,14 @@ func (d *daemon) reload() error {
 	if err != nil {
 		return fmt.Errorf("certificate authority: %w", err)
 	}
-	if err := ca.WriteBundle(php.CABundle(d.root), certs.SystemRoots()); err != nil {
+	var warnings []string
+	roots, rootsErr := certs.SystemRoots()
+	if warning, err := writeCABundle(ca, php.CABundle(d.root), roots, rootsErr); err != nil {
 		return err
+	} else if warning != "" {
+		warnings = append(warnings, warning)
 	}
 
-	var warnings []string
 	// Linux browsers keep their own trust stores, and one installed since `flock install` lacks the CA.
 	if err := trustInBrowsers(ca.CertPath()); err != nil {
 		warnings = append(warnings, "browsers don't trust Flock's HTTPS certificates: "+err.Error())
@@ -655,18 +697,16 @@ func (d *daemon) reload() error {
 		return debugPools[version]
 	}
 
-	// shareable are the served sites a share can serve: their document root and PHP version, or a
-	// Node.js app's dev server and the origin it's served at.
-	type shareable struct{ root, version, node, domain, origin string }
+	// The served sites a share can serve.
 	shareables := map[string]shareable{}
 
 	sites := cfg.AllSites()
+	find := config.SitesByName(sites)
 	extras := cfg.DomainsBySite(sites)
-	// The Node.js sites' dev servers and ports; takenPorts are Flock's own and those given out.
-	nodeSpecs, nodePorts := map[string]supervisor.Spec{}, map[string]int{}
-	takenPorts := map[int]bool{}
+	// The sites' dev servers. The ports taken are Flock's own and those given out.
+	devs := devReload{specs: map[string]supervisor.Spec{}, ports: map[string]int{}, types: map[string]sitetype.DevServer{}, taken: map[int]bool{}, keep: keep}
 	for port := range cfg.UsedPorts("") {
-		takenPorts[port] = true
+		devs.taken[port] = true
 	}
 	for _, site := range sites {
 		domain := cfg.Domain(site)
@@ -674,7 +714,7 @@ func (d *daemon) reload() error {
 		version := phpVersion.Version
 		status := api.SiteStatus{
 			Name: site.Name, Domain: domain, Path: site.Path, Secured: site.Secured, Parked: site.Parked,
-			Parent: site.Parent, Branch: site.Branch,
+			Parent: site.Parent, Branch: site.Branch, Worktrees: !site.NoWorktrees,
 			PHP: version, PHPSource: phpVersion.Source, PHPPinned: phpVersion.Pinned, PHPFile: phpVersion.File,
 			Node: nodeVersion.Version, NodeSource: nodeVersion.Source, NodePinned: nodeVersion.Pinned, NodeFile: nodeVersion.File,
 			NodeShadowed: nodeVersion.Shadowed, Domains: []api.SiteDomain{},
@@ -701,27 +741,19 @@ func (d *daemon) reload() error {
 			status.Domains = append(status.Domains, sd)
 		}
 
-		status.Type = site.Kind()
-		if site.Kind() == config.TypeNode {
-			// Served by its dev server, which the first request starts (see wakeNode).
-			port := d.nodePort(site.Name, takenPorts)
-			takenPorts[port] = true
-			spec := d.nodeSpec(cfg, site, port, nodeVersion.Version)
-			nodeSpecs[site.Name], nodePorts[site.Name] = spec, port
-			status.Server, status.Worker, status.OctaneAvailable, status.ReverbAvailable, status.PHP = "", "", false, false, ""
-			status.NodeServer = &api.SiteNodeServer{State: api.NodeSleeping, Port: port, Command: spec.Shell, Log: spec.Name, Problem: nodeSiteProblem(site)}
-			if d.node.isAwake(site.Name) && !runningAsRoot() {
-				d.procs.Ensure(spec)
-				keep[spec.Name] = true
-			}
-			ws := web.Site{Domain: domain, Aliases: aliases, Proxy: "localhost:" + strconv.Itoa(port), Node: site.Name}
+		status.Type, status.TypeName = site.Kind(), config.TypeName(site.Kind())
+		if dev, ok := sitetype.Dev(site.Kind()); ok {
+			// Served by its dev server, which the first request starts (see wakeDev).
+			origin := scheme + "://" + domain + portSuffix(scheme, cfg)
+			ws, sh := d.devSite(cfg, site, dev, nodeVersion.Version, origin, &devs, &status)
+			ws.Domain, ws.Aliases = domain, aliases
 			if site.Secured {
 				if ws.CertFile, ws.KeyFile, err = ca.SiteCert(domain); err != nil {
 					return fmt.Errorf("certificate for %s: %w", domain, err)
 				}
 			}
-			status.URL = scheme + "://" + domain + portSuffix(scheme, cfg)
-			shareables[site.Name] = shareable{node: ws.Proxy, domain: domain, origin: scheme + "://" + domain + portSuffix(scheme, cfg)}
+			sh.domain = domain
+			shareables[site.Name] = sh
 			webSites = append(webSites, ws)
 			domains = append(append(domains, domain), served...)
 			statuses = append(statuses, status)
@@ -767,7 +799,7 @@ func (d *daemon) reload() error {
 			continue
 		}
 
-		ws := web.Site{Domain: domain, Aliases: aliases, Root: root.Dir}
+		ws := web.Site{Name: site.Name, Domain: domain, Aliases: aliases, Root: root.Dir}
 		if cfg.Xdebug {
 			ws.DebugFPM = debugPool(version)
 		}
@@ -831,7 +863,7 @@ func (d *daemon) reload() error {
 		shareables[site.Name] = shareable{root: ws.Root, version: version}
 
 		// Checked once the site is complete: its directives adapt in the block it is served with.
-		if handlers, problem := siteHandlers(cfg, site, ws); problem != "" {
+		if handlers, problem := siteHandlers(find, site, ws); problem != "" {
 			warnings = append(warnings, problem)
 		} else {
 			ws.Handlers = handlers
@@ -841,7 +873,7 @@ func (d *daemon) reload() error {
 		statuses = append(statuses, status)
 	}
 
-	d.node.keep(nodeSpecs, nodePorts)
+	d.dev.keep(devs.specs, devs.ports, devs.types)
 
 	// Proxied names pass every request to their own server. A site's name wins over a proxy's: they
 	// can only clash through a parked directory or a config edited by hand.
@@ -899,14 +931,14 @@ func (d *daemon) reload() error {
 				continue
 			}
 			if info.node != "" {
-				shares = append(shares, web.Share{Port: s.Port, Proxy: info.node, Domain: info.domain, Origin: info.origin, Node: s.Site})
+				shares = append(shares, web.Share{Port: s.Port, Proxy: info.node, Domain: info.domain, Origin: info.origin, Dev: s.Site, Public: info.public, Debug: s.Debug})
 				continue
 			}
 			upstreams, err := pool(info.version)
 			if err != nil {
 				return err
 			}
-			site, _ := cfg.FindSite(s.Site)
+			site, _ := find(s.Site)
 			shares = append(shares, web.Share{Port: s.Port, Root: info.root, Public: filepath.Join(site.Path, "public"), FPM: upstreams, Debug: s.Debug})
 		}
 	}
@@ -1044,7 +1076,7 @@ func (d *daemon) applyWeb(cfg *config.Config, bind string, sites []web.Site, wai
 		Shares:     shares,
 		TLD:        cfg.TLD,
 		Issue:      func(name string) (*tls.Certificate, error) { return d.leaves.Get(ca, name) },
-		Wake:       d.wakeNode,
+		Wake:       d.wakeDev,
 	})
 	if err != nil {
 		return err
@@ -1179,8 +1211,9 @@ func (d *daemon) Status() api.Status {
 		Proxies:   proxies,
 		Processes: d.procs.Status(),
 		Warnings:  d.warnings,
+		SiteTypes: siteTypes(),
 	}
-	d.liveNodeSites(st.Sites)
+	d.liveDevSites(st.Sites)
 	d.liveReverb(st.Sites)
 	if d.mail != nil {
 		st.Mail = d.mail.Addr()
@@ -1402,4 +1435,17 @@ func extensionsProblem(root, dir, minor string) string {
 		return fmt.Sprintf("Requires the PHP extension %s, which Flock's PHP %s doesn't include", missing[0], minor)
 	}
 	return fmt.Sprintf("Requires the PHP extensions %s, which Flock's PHP %s doesn't include", strings.Join(missing, ", "), minor)
+}
+
+// writeCABundle writes the CA bundle of PHP and Node from the system's roots. Roots that come
+// with an error may hold one the user distrusts: a bundle that exists is then kept as it is, and
+// only a missing one is written, as PHP verifies nothing without it. The error is the warning.
+func writeCABundle(ca *certs.CA, path string, roots []byte, rootsErr error) (warning string, err error) {
+	if rootsErr != nil {
+		warning = "PHP's trusted certificates may be out of date: " + rootsErr.Error()
+		if exists(path) {
+			return warning, nil
+		}
+	}
+	return warning, ca.WriteBundle(path, roots)
 }
