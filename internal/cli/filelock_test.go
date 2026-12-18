@@ -35,6 +35,14 @@ func TestFileLockCall(t *testing.T) {
 		{[]string{"flock", "./notes.lock", "make"}, true},
 		{[]string{"flock", notes, "sh"}, true},
 		{[]string{"flock", "notes.lock", sh}, true}, // made as the lock file, as util-linux's flock makes it
+		{[]string{"flock", "job.lock", "-c", "exit 7"}, true},
+		{[]string{"flock", "job.lock", "--command", "exit 7"}, true},
+		{[]string{"flock", "--", "./notes.lock", "make"}, true},
+		{[]string{"flock", "--", notes, "sh"}, true},
+		{[]string{"flock", "--", "9"}, true},
+
+		{[]string{"flock", "--"}, false},
+		{[]string{"flock", "--", "-n"}, false},
 
 		{nil, false},
 		{[]string{"flock"}, false},

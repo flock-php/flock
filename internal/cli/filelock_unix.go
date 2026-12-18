@@ -48,15 +48,24 @@ const fileLockUsage = "Usage:\n" +
 	"         -E <status>, -o (close), -c <command>, -F (no fork), --fd <number>, --verbose.\n" +
 	"This is Flock's command, standing in for util-linux's flock(1); `flock --help` lists Flock's own.\n"
 
+// What a call asks for: the last of -s, -x and -u given, exclusive unless one of them is.
+const (
+	fileLockExclusive = iota
+	fileLockShared
+	fileLockUnlock
+)
+
 // fileLock is what a call to flock(1) asks for.
 type fileLock struct {
-	shared, unlock, nonblock, close, noFork, verbose bool
-	timed                                            bool // -w was given; zero waits not at all
-	timeout                                          time.Duration
-	conflict                                         int    // the status of a lock not got
-	command                                          string // -c: run this through the shell
-	fd                                               int    // --fd; -1 when the lock is named otherwise
-	version, help                                    bool
+	mode                             int
+	nonblock, close, noFork, verbose bool
+	timed                            bool // -w was given; zero waits not at all
+	timeout                          time.Duration
+	conflict                         int    // the status of a lock not got
+	command                          string // -c: run this through the shell
+	viaShell                         bool   // -c was given, for an empty command too
+	fd                               int    // --fd; -1 when the lock is named otherwise
+	version, help                    bool
 }
 
 // fileLockFlag is one option as it was written: its long name or its one letter, the argument it was,
@@ -87,6 +96,7 @@ var fileLockNames = map[string]string{
 func parseFileLock(args []string) (o fileLock, operands []string, err error) {
 	o.conflict, o.fd = 1, -1
 	var opts []fileLockFlag
+	var bad error
 scan:
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -96,9 +106,11 @@ scan:
 			operands = args[i+1:]
 			break scan
 		case strings.HasPrefix(arg, "--"):
-			written, value, _ := strings.Cut(arg[2:], "=")
-			name, _ := fileLockLongOption(written)
-			hasValue := value != ""
+			written, value, hasValue := strings.Cut(arg[2:], "=")
+			name, known := fileLockLongOption(written)
+			if hasValue && known && !fileLockTakesValue(name) && bad == nil {
+				bad = fmt.Errorf("option '--%s' doesn't allow an argument", written)
+			}
 			if !hasValue && fileLockTakesValue(name) && i+1 < len(args) {
 				value, hasValue, i = args[i+1], true, i+1
 			}
@@ -125,6 +137,9 @@ scan:
 		}
 	}
 	for _, opt := range opts {
+		if bad != nil {
+			return o, nil, bad
+		}
 		if err := o.set(opt); err != nil {
 			return o, nil, err
 		}
@@ -140,11 +155,11 @@ func (o *fileLock) set(opt fileLockFlag) error {
 	}
 	switch name {
 	case "s":
-		o.shared = true
+		o.mode = fileLockShared
 	case "e", "x":
-		o.shared = false
+		o.mode = fileLockExclusive
 	case "u":
-		o.unlock = true
+		o.mode = fileLockUnlock
 	case "n":
 		o.nonblock = true
 	case "o":
@@ -165,16 +180,16 @@ func (o *fileLock) set(opt fileLockFlag) error {
 		}
 		switch name {
 		case "c":
-			o.command = opt.value
+			o.command, o.viaShell = opt.value, true
 		case "w":
 			secs, err := strconv.ParseFloat(opt.value, 64)
-			if err != nil || secs < 0 || math.IsNaN(secs) || math.IsInf(secs, 0) {
+			if err != nil || secs < 0 || secs > math.MaxInt64/float64(time.Second) || math.IsNaN(secs) || math.IsInf(secs, 0) {
 				return errors.New("invalid timeout")
 			}
 			o.timeout, o.timed = time.Duration(secs*float64(time.Second)), true
 		default:
 			n, err := strconv.Atoi(opt.value)
-			if err != nil || n < 0 || (name == "E" && n > 255) {
+			if err != nil || n < 0 || (name == "E" && n > 255) || (name == "fd" && n > math.MaxInt32) {
 				if name == "E" {
 					return errors.New("invalid exit code (allowed values: 0-255)")
 				}
@@ -237,11 +252,11 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 		// `flock 9` locks a descriptor the caller opened: the lock then lasts as long as the caller keeps
 		// it open. A name alone is neither that nor a lock Flock is told what to hold for.
 		n, err := strconv.Atoi(operands[0])
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || n > math.MaxInt32 {
 			return usage(fmt.Errorf("%s is neither a file descriptor number nor a lock given with a command", operands[0]))
 		}
 		fd = n
-	case o.command != "":
+	case o.viaShell:
 		return usage(errors.New("-c requires exactly one command argument"))
 	default:
 		name, argv = operands[0], operands[1:]
@@ -249,10 +264,10 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 			if len(argv) != 2 {
 				return usage(fmt.Errorf("%s requires exactly one command argument", argv[0]))
 			}
-			o.command = argv[1]
+			o.command, o.viaShell = argv[1], true
 		}
 	}
-	if o.command != "" {
+	if o.viaShell {
 		argv = []string{fileLockShell(), "-c", o.command}
 	}
 
@@ -275,7 +290,7 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 	if file != nil {
 		target = name
 	}
-	if status := o.lock(fd, target, stdout, stderr); status != 0 {
+	if got, status := o.lock(fd, target, stdout, stderr); !got {
 		return status
 	}
 	if len(argv) == 0 {
@@ -296,6 +311,9 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 	var held *os.File
 	switch {
 	case o.close:
+		// A descriptor the caller opened, as a shell's `exec 9>lock` does, isn't close-on-exec; this
+		// process's copy of it is made so, which touches no other process's.
+		syscall.CloseOnExec(fd)
 	case file != nil:
 		held = file
 	default:
@@ -338,14 +356,15 @@ func fileLockShell() string {
 
 var errFileLockTimedOut = errors.New("timed out")
 
-// lock takes the lock on fd as the options say and returns flock(1)'s status: 0 with the lock held,
-// -E's when it isn't got, a sysexits.h one when the descriptor can't be locked at all.
-func (o fileLock) lock(fd int, target string, stdout, stderr io.Writer) int {
+// lock takes the lock on fd as the options say. It reports whether the lock is held, and with what
+// to exit when it isn't: -E's status, which may be 0, or a sysexits.h one when the descriptor can't
+// be locked at all.
+func (o fileLock) lock(fd int, target string, stdout, stderr io.Writer) (got bool, status int) {
 	op := syscall.LOCK_EX
-	if o.shared {
+	if o.mode == fileLockShared {
 		op = syscall.LOCK_SH
 	}
-	if o.unlock {
+	if o.mode == fileLockUnlock {
 		op = syscall.LOCK_UN
 	}
 	if o.timed && o.timeout <= 0 {
@@ -372,19 +391,19 @@ func (o fileLock) lock(fd int, target string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "flock: failed to get lock")
 			}
 		}
-		return o.conflict
+		return false, o.conflict
 	default:
 		fmt.Fprintf(stderr, "flock: %s: %s\n", target, fileLockError(err))
 		if errors.Is(err, syscall.ENOLCK) || errors.Is(err, syscall.ENOMEM) {
-			return exOSErr
+			return false, exOSErr
 		}
-		return exDataErr
+		return false, exDataErr
 	}
 	if o.verbose {
 		took := time.Since(start)
 		fmt.Fprintf(stdout, "flock: getting lock took %d.%06d seconds\n", took/time.Second, took%time.Second/time.Microsecond)
 	}
-	return 0
+	return true, 0
 }
 
 // fileLockWithoutInterrupts locks fd, trying again when a signal (Go's own, for pre-emption, too) is

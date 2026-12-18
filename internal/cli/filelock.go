@@ -34,16 +34,26 @@ func flockCommand(arg string) bool {
 
 // fileLockCall reports whether args (os.Args) is a call to the file-locking flock(1) rather than to
 // Flock: the program was called as `flock`, and what follows is one of flock(1)'s options, a descriptor
-// number (`flock 9`), a path, or a lock file followed by a command that can run under it. A word Flock
-// doesn't know on its own is left to Flock, which names the command it may be a typo of. Called as
-// `flk`, it is always Flock.
+// number (`flock 9`), a path, or a lock file followed by the command to hold it for, `-c` and a command
+// for the shell included. A word Flock doesn't know on its own is left to Flock, which names the
+// command it may be a typo of. Called as `flk`, it is always Flock.
 func fileLockCall(args []string) bool {
 	if len(args) < 2 || filepath.Base(args[0]) != "flock" || flockCommand(args[1]) {
 		return false
 	}
+	terminated := args[1] == "--"
+	if terminated {
+		// `flock -- ./lock make`: the options end there, and what follows names the lock.
+		args = args[1:]
+		if len(args) < 2 {
+			return false
+		}
+	}
 	first := args[1]
-	if strings.HasPrefix(first, "-") {
-		return fileLockOption(first)
+	if !terminated {
+		if strings.HasPrefix(first, "-") {
+			return fileLockOption(first)
+		}
 	}
 	if _, err := strconv.Atoi(first); err == nil {
 		return true
@@ -54,7 +64,14 @@ func fileLockCall(args []string) bool {
 	if _, err := os.Stat(first); err == nil {
 		return true
 	}
-	if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+	if len(args) < 3 {
+		return false
+	}
+	// `flock job.lock -c 'exit 7'` runs its command through the shell, as flock(1)'s second form does.
+	if args[2] == "-c" || args[2] == "--command" {
+		return true
+	}
+	if strings.HasPrefix(args[2], "-") {
 		return false
 	}
 	// `flock notes.lock make` makes the lock file, as util-linux's flock does; the command has to be
