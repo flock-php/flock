@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"flock/internal/binaries/binariestest"
 	"flock/internal/config"
@@ -16,6 +17,8 @@ type fakeMultiService struct {
 	extraMu    sync.Mutex
 	extras     map[string]config.PGLineRun
 	disableErr error
+	// beforeReplace, when set, runs as ReplaceMajor starts, e.g. to stop PostgreSQL meanwhile.
+	beforeReplace func()
 }
 
 func (f *fakeMultiService) EnableMajor(id string, port int) error {
@@ -32,11 +35,15 @@ func (f *fakeMultiService) EnableMajor(id string, port int) error {
 	return nil
 }
 
-func (f *fakeMultiService) ReplaceMajor(id string, port int) error {
+func (f *fakeMultiService) ReplaceMajor(id string, port int) (bool, error) {
+	if f.beforeReplace != nil {
+		f.beforeReplace()
+	}
 	f.extraMu.Lock()
 	defer f.extraMu.Unlock()
 	f.extras[MajorOf(id)] = config.PGLineRun{ID: id, Port: port}
-	return nil
+	_, enabled := f.Active()
+	return enabled, nil
 }
 
 func (f *fakeMultiService) DisableMajor(major string) error {
@@ -194,6 +201,48 @@ func TestManagerUpdateKeepsStoppedPostgresStopped(t *testing.T) {
 	}
 	if _, enabled := svc.Active(); enabled {
 		t.Fatal("updating an enabled major switched a stopped PostgreSQL on")
+	}
+}
+
+func TestManagerUpdateFinishesWhenPostgresStopsMeanwhile(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	for _, major := range []string{"18", "17"} {
+		if err := m.Install(ctx, major); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.EnableMajor(ctx, "17", 5555); err != nil {
+		t.Fatal(err)
+	}
+	// The service applies changes, but nothing answers on 5555: waiting for it would fail.
+	svc.live = true
+	old := ReadyTimeout
+	ReadyTimeout = 300 * time.Millisecond
+	defer func() { ReadyTimeout = old }()
+	// PostgreSQL is switched off after the update read it was on, before the new build is saved.
+	svc.beforeReplace = func() {
+		svc.mu.Lock()
+		svc.enabled = false
+		svc.mu.Unlock()
+	}
+
+	srv.Withdraw(Package, "17.6")
+	srv.Publish(Package, "17.7", 1, pkg, nil)
+	if err := m.Update(ctx, "17"); err != nil {
+		t.Fatalf("the update waited for a major that no longer starts: %v", err)
+	}
+	if r := svc.ExtraMajors()["17"]; r.ID != "17.7-build1" || r.Port != 5555 {
+		t.Fatalf("after update: %+v", r)
+	}
+	if m.Installer.Installed("17.6-build1") || !m.Installer.Installed("17.7-build1") {
+		t.Fatal("the update must keep the new build")
+	}
+	if _, enabled := svc.Active(); enabled {
+		t.Fatal("the update switched the stopped PostgreSQL on")
 	}
 }
 

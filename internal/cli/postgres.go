@@ -304,9 +304,9 @@ func (c *cliPGService) EnableMajor(id string, port int) error {
 	return c.s.cfg.Save(c.s.root)
 }
 
-func (c *cliPGService) ReplaceMajor(id string, port int) error {
+func (c *cliPGService) ReplaceMajor(id string, port int) (bool, error) {
 	c.s.cfg.Services.SetPGLine(postgres.MajorOf(id), config.PGLineRun{ID: id, Port: port})
-	return c.s.cfg.Save(c.s.root)
+	return c.s.cfg.Services.Running("postgres"), c.s.cfg.Save(c.s.root)
 }
 
 func (c *cliPGService) DisableMajor(major string) error {

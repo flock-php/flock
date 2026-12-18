@@ -51,8 +51,9 @@ type MultiService interface {
 	Service
 	EnableMajor(id string, port int) error
 	// ReplaceMajor points an enabled non-active major at the build id on port, without switching
-	// PostgreSQL on: an update keeps a stopped service stopped.
-	ReplaceMajor(id string, port int) error
+	// PostgreSQL on: an update keeps a stopped service stopped. It reports whether PostgreSQL is
+	// switched on in the configuration it saved, so the caller knows whether the major starts.
+	ReplaceMajor(id string, port int) (running bool, err error)
 	DisableMajor(major string) error
 	ExtraMajors() map[string]config.PGLineRun
 }
@@ -473,7 +474,7 @@ func (m *Manager) update(ctx context.Context, major, current string, latest bina
 	} else if ms, ok := m.Service.(MultiService); ok {
 		// A major enabled next to the active one moves to the new build on its port.
 		if r, ok := ms.ExtraMajors()[major]; ok {
-			if err := m.updateExtra(ctx, ms, id, r, enabled); err != nil {
+			if err := m.updateExtra(ctx, ms, id, r); err != nil {
 				return err
 			}
 		}
@@ -483,20 +484,23 @@ func (m *Manager) update(ctx context.Context, major, current string, latest bina
 }
 
 // updateExtra switches the enabled non-active major of id from the build r runs to id, on r's
-// port. When the new build doesn't come up, it goes back to r's and removes id.
-func (m *Manager) updateExtra(ctx context.Context, ms MultiService, id string, r config.PGLineRun, enabled bool) error {
+// port. When the new build doesn't come up, it goes back to r's and removes id. It waits for the
+// new build only when PostgreSQL is still switched on as the replacement is saved: a stop that
+// comes in meanwhile is kept, and the update finishes without starting the major.
+func (m *Manager) updateExtra(ctx context.Context, ms MultiService, id string, r config.PGLineRun) error {
 	undo := func(err error) error {
-		_ = ms.ReplaceMajor(r.ID, r.Port)
+		_, _ = ms.ReplaceMajor(r.ID, r.Port)
 		_ = os.RemoveAll(m.Installer.Dir(id))
 		return fmt.Errorf("PostgreSQL %s did not start, so Flock kept %s: %w", VersionOf(id), VersionOf(r.ID), err)
 	}
 	if err := m.prepare(id); err != nil {
 		return err
 	}
-	if err := ms.ReplaceMajor(id, r.Port); err != nil {
+	running, err := ms.ReplaceMajor(id, r.Port)
+	if err != nil {
 		return undo(err)
 	}
-	if enabled {
+	if running {
 		if err := m.waitPort(ctx, r.Port, nil); err != nil {
 			return undo(err)
 		}
