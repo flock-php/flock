@@ -1,0 +1,585 @@
+//go:build unix
+
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// flock(1)'s options are read as util-linux's flock reads them: short ones in clusters, a value
+// attached or apart, a long one by what only it begins with, and the options ending at the first
+// operand.
+func TestParseFileLock(t *testing.T) {
+	none := fileLock{conflict: 1, fd: -1}
+	for _, c := range []struct {
+		name     string
+		args     []string
+		want     fileLock
+		operands []string
+		err      string
+	}{
+		{name: "nothing", args: nil, want: none},
+		{name: "Flutter's call", args: []string{"--nonblock", "--exclusive", "7"}, want: fileLock{nonblock: true, conflict: 1, fd: -1}, operands: []string{"7"}},
+		{name: "nonblocking", args: []string{"-n"}, want: fileLock{nonblock: true, conflict: 1, fd: -1}},
+		{name: "cluster", args: []string{"-en", "lock", "make"}, want: fileLock{nonblock: true, conflict: 1, fd: -1}, operands: []string{"lock", "make"}},
+		{name: "shared, close, unlock, no fork, verbose", args: []string{"-s", "-o", "-u", "-F", "--verbose"}, want: fileLock{shared: true, unlock: true, close: true, noFork: true, verbose: true, conflict: 1, fd: -1}},
+		{name: "the last of shared and exclusive wins", args: []string{"-s", "--exclusive"}, want: none},
+		{name: "abbreviated long options", args: []string{"--non", "--exc"}, want: fileLock{nonblock: true, conflict: 1, fd: -1}},
+		{name: "timeout attached", args: []string{"-w5"}, want: fileLock{timed: true, timeout: 5_000_000_000, conflict: 1, fd: -1}},
+		{name: "timeout apart", args: []string{"-w", "0.5"}, want: fileLock{timed: true, timeout: 500_000_000, conflict: 1, fd: -1}},
+		{name: "zero timeout", args: []string{"-w", "0"}, want: fileLock{timed: true, conflict: 1, fd: -1}},
+		{name: "long timeout with =", args: []string{"--timeout=.25"}, want: fileLock{timed: true, timeout: 250_000_000, conflict: 1, fd: -1}},
+		{name: "wait", args: []string{"--wait", "1"}, want: fileLock{timed: true, timeout: 1_000_000_000, conflict: 1, fd: -1}},
+		{name: "conflict status attached", args: []string{"-E99"}, want: fileLock{conflict: 99, fd: -1}},
+		{name: "conflict status apart", args: []string{"-E", "0"}, want: fileLock{conflict: 0, fd: -1}},
+		{name: "conflict status, long", args: []string{"--conflict-exit-code=255"}, want: fileLock{conflict: 255, fd: -1}},
+		{name: "descriptor", args: []string{"--fd", "4"}, want: fileLock{conflict: 1, fd: 4}},
+		{name: "descriptor, long with =", args: []string{"--fd=4"}, want: fileLock{conflict: 1, fd: 4}},
+		{name: "command", args: []string{"-c", "echo hi"}, want: fileLock{command: "echo hi", conflict: 1, fd: -1}},
+		{name: "options end at the first operand", args: []string{"-n", "lock", "-c", "true"}, want: fileLock{nonblock: true, conflict: 1, fd: -1}, operands: []string{"lock", "-c", "true"}},
+		{name: "-- ends the options", args: []string{"--", "-n"}, want: none, operands: []string{"-n"}},
+
+		{name: "unknown short option", args: []string{"-nz"}, err: "invalid option -- 'z'"},
+		{name: "unknown long option", args: []string{"--foo"}, err: "unrecognized option '--foo'"},
+		{name: "ambiguous abbreviation", args: []string{"--n"}, err: "unrecognized option '--n'"},
+		{name: "timeout missing", args: []string{"-w"}, err: "option '-w' requires an argument"},
+		{name: "long timeout missing", args: []string{"--timeout"}, err: "option '--timeout' requires an argument"},
+		{name: "timeout not a number", args: []string{"-w", "x"}, err: "invalid timeout"},
+		{name: "timeout negative", args: []string{"-w", "-1"}, err: "invalid timeout"},
+		{name: "conflict status too large", args: []string{"-E", "256"}, err: "invalid exit code (allowed values: 0-255)"},
+		{name: "conflict status negative", args: []string{"-E", "-1"}, err: "invalid exit code (allowed values: 0-255)"},
+		{name: "conflict status not a number", args: []string{"-E", "x"}, err: "invalid exit code (allowed values: 0-255)"},
+		{name: "conflict status missing", args: []string{"-E"}, err: "option '-E' requires an argument"},
+		{name: "descriptor not a number", args: []string{"--fd", "x"}, err: "invalid file descriptor"},
+		{name: "descriptor negative", args: []string{"--fd", "-1"}, err: "invalid file descriptor"},
+		{name: "command missing", args: []string{"-c"}, err: "option '-c' requires an argument"},
+		{name: "needs Linux's locks", args: []string{"--fcntl"}, err: "option '--fcntl' needs the fcntl(F_OFD_SETLK) locks of Linux, which Flock's flock doesn't offer"},
+	} {
+		got, operands, err := parseFileLock(c.args)
+		if c.err != "" {
+			if err == nil || err.Error() != c.err {
+				t.Errorf("%s: %v, %v; want the error %q", c.name, err, operands, c.err)
+			}
+			continue
+		}
+		if err != nil || got != c.want || !slices.Equal(operands, c.operands) {
+			t.Errorf("%s: %+v, %v, %v; want %+v, %v", c.name, got, operands, err, c.want, c.operands)
+		}
+	}
+}
+
+// runFileLockIn is what runFileLock does for args: its status, and what it said on stdout and stderr.
+func runFileLockIn(t *testing.T, args ...string) (status int, stdout, stderr string) {
+	t.Helper()
+	var out, errs bytes.Buffer
+	status = runFileLock(args, &out, &errs)
+	return status, out.String(), errs.String()
+}
+
+func openLockFile(t *testing.T, path string, flags int) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDONLY|flags, 0o666)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// holdLock takes an exclusive lock on path for d, from a goroutine: the lock is let go of once d is
+// over, and always before the test's cleanup closes the descriptor, which the goroutine never touches.
+func holdLock(t *testing.T, path string, d time.Duration) {
+	t.Helper()
+	holder := openLockFile(t, path, os.O_CREATE)
+	fd := int(holder.Fd())
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	stop, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(exited)
+		select {
+		case <-time.After(d):
+		case <-stop:
+		}
+		syscall.Flock(fd, syscall.LOCK_UN)
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		<-exited
+	})
+}
+
+// fileLockHelperCommand is the test binary run as TestFileLockHelperProcess with what follows `--`.
+func fileLockHelperCommand(t *testing.T, args ...string) []string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]string{exe, "-test.run=^TestFileLockHelperProcess$", "--"}, args...)
+}
+
+// fileLockHelper is that command, with what it says on stderr kept out of the test's own output.
+func fileLockHelper(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	argv := fileLockHelperCommand(t, args...)
+	c := exec.Command(argv[0], argv[1:]...)
+	var errs bytes.Buffer
+	c.Stderr = &errs
+	return c
+}
+
+// fileLockOnPath puts Flock's `flock` first on PATH, for the scripts written to find the command there.
+func fileLockOnPath(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nexec \"$FLOCK_FILE_LOCK_BINARY\" -test.run '^TestFileLockHelperProcess$' -- lock \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "flock"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLOCK_FILE_LOCK_BINARY", exe)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// runSh runs a script with sh and the arguments, and returns what it printed and its status.
+func runSh(t *testing.T, script string, args ...string) (stdout, stderr string, status int) {
+	t.Helper()
+	c := exec.Command("sh", append([]string{script}, args...)...)
+	var out, errs bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errs
+	status = exitStatusOf(t, c.Run())
+	return out.String(), errs.String(), status
+}
+
+// exitStatusOf is the status of a command that has been run: its own, or 0 when it succeeded.
+func exitStatusOf(t *testing.T, err error) int {
+	t.Helper()
+	var ran *exec.ExitError
+	if errors.As(err, &ran) {
+		return ran.ExitCode()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return 0
+}
+
+// TestFileLockHelperProcess is the test binary as the other tests run it. After `--`:
+//
+//	lock <flock arguments>  what Flock's `flock` does with them, as the `flock` on PATH runs it
+//	holds <lock>            0 when the lock it was started under is a descriptor it has, 3 when not
+//	pid-holds <lock>        the same, after printing its process ID
+//
+// A plain run of the tests has nothing after `--`, and this does nothing.
+func TestFileLockHelperProcess(t *testing.T) {
+	i := slices.Index(os.Args, "--")
+	if i < 0 || i+1 >= len(os.Args) {
+		return
+	}
+	args := os.Args[i+1:]
+	switch args[0] {
+	case "lock":
+		status, ok := FileLock(append([]string{"flock"}, args[1:]...), os.Stdout, os.Stderr)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "not a call to flock(1):", args[1:])
+			os.Exit(97)
+		}
+		os.Exit(status)
+	case "holds", "pid-holds":
+		if args[0] == "pid-holds" {
+			fmt.Println(os.Getpid())
+		}
+		st, err := os.Stat(args[1])
+		if err != nil {
+			os.Exit(98)
+		}
+		lock := st.Sys().(*syscall.Stat_t)
+		for fd := 3; fd < 64; fd++ {
+			var opened syscall.Stat_t
+			// A descriptor of the lock is one of the same open file, and locking it again is no conflict;
+			// the same file opened again would conflict.
+			if syscall.Fstat(fd, &opened) == nil && opened.Dev == lock.Dev && opened.Ino == lock.Ino &&
+				syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+				os.Exit(0)
+			}
+		}
+		os.Exit(3)
+	}
+	os.Exit(99)
+}
+
+// `flock 9` locks a descriptor the caller opened, and the lock lasts as long as the caller keeps it
+// open: another descriptor of the file conflicts, with -E's status.
+func TestFileLockDescriptor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	a, b, c := openLockFile(t, path, os.O_CREATE), openLockFile(t, path, 0), openLockFile(t, path, 0)
+	fa, fb, fc := strconv.Itoa(int(a.Fd())), strconv.Itoa(int(b.Fd())), strconv.Itoa(int(c.Fd()))
+
+	for _, step := range []struct {
+		what   string
+		args   []string
+		status int
+	}{
+		{"taken", []string{"-n", fa}, 0},
+		{"another descriptor of the file conflicts", []string{"-n", fb}, 1},
+		{"with the status -E gives", []string{"-E", "99", "-n", fb}, 99},
+		{"dropped", []string{"-u", fa}, 0},
+		{"shared", []string{"-s", "-n", fa}, 0},
+		{"shared twice", []string{"-s", "-n", fb}, 0},
+		{"but not with an exclusive lock", []string{"-n", fc}, 1},
+		{"dropped", []string{"-u", fa}, 0},
+		{"dropped", []string{"-u", fb}, 0},
+		{"free again", []string{"-n", fc}, 0},
+	} {
+		if status, _, _ := runFileLockIn(t, step.args...); status != step.status {
+			t.Errorf("%s: flock %s: %d, want %d", step.what, strings.Join(step.args, " "), status, step.status)
+		}
+	}
+
+	if status, _, errs := runFileLockIn(t, "-n", "1000"); status != exDataErr || !strings.Contains(errs, "flock: 1000: Bad file descriptor") {
+		t.Errorf("a closed descriptor: %d, %q; want %d and the reason", status, errs, exDataErr)
+	}
+	if status, _, errs := runFileLockIn(t, "-n", "x"); status != exUsage || !strings.Contains(errs, "flock: x is neither a file descriptor number") {
+		t.Errorf("not a descriptor number: %d, %q; want %d and the reason", status, errs, exUsage)
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	// --fd: the descriptor is the lock, and what follows is the command under it.
+	if status, _, _ := runFileLockIn(t, "--fd", fc, sh, "-c", "exit 5"); status != 5 {
+		t.Errorf("--fd with a command: %d, want the command's status 5", status)
+	}
+	if status, _, errs := runFileLockIn(t, "--fd", fc); status != exUsage || !strings.Contains(errs, "missing command") {
+		t.Errorf("--fd without a command: %d, %q; want %d and the reason", status, errs, exUsage)
+	}
+}
+
+// A lock that isn't free is waited for as the options say: not at all with -n or -w 0, until -w's
+// seconds are over, and for as long as it takes without either.
+func TestFileLockWaits(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	timed := filepath.Join(t.TempDir(), "timed")
+	holdLock(t, timed, 5*time.Second)
+	start := time.Now()
+	if status, _, _ := runFileLockIn(t, "-w", "0.3", timed, sh, "-c", "exit 0"); status != 1 {
+		t.Errorf("-w under a held lock: %d, want 1", status)
+	}
+	// It gives up once its seconds are over, not once the holder lets go (held for 5 s here): what
+	// waits in the kernel after a timeout is what makes closing the lock file wait on macOS.
+	if took := time.Since(start); took < 300*time.Millisecond || took > 1500*time.Millisecond {
+		t.Errorf("-w 0.3 gave up after %v; want its 0.3 s, and long before the holder's 5 s", took)
+	}
+	start = time.Now()
+	if status, _, _ := runFileLockIn(t, "-E", "77", "-w0", timed, sh, "-c", "exit 0"); status != 77 {
+		t.Errorf("-w 0 under a held lock: %d, want -E's 77", status)
+	}
+	if took := time.Since(start); took > 250*time.Millisecond {
+		t.Errorf("-w 0 waited %v; it waits not at all", took)
+	}
+
+	// A lock that is free before -w's seconds are over is taken then, not given up on.
+	inTime := filepath.Join(t.TempDir(), "in-time")
+	holdLock(t, inTime, 200*time.Millisecond)
+	start = time.Now()
+	if status, _, errs := runFileLockIn(t, "-w", "10", inTime, sh, "-c", "exit 0"); status != 0 {
+		t.Errorf("-w under a lock let go of in time: %d, %q; want 0", status, errs)
+	}
+	if took := time.Since(start); took < 150*time.Millisecond {
+		t.Errorf("the lock was taken after %v, while it was held for 0.2 s", took)
+	}
+
+	// Without -n or -w the wait is for as long as it takes, and ends as soon as the lock is free.
+	untimed := filepath.Join(t.TempDir(), "untimed")
+	holdLock(t, untimed, 600*time.Millisecond)
+	start = time.Now()
+	if status, _, errs := runFileLockIn(t, untimed, sh, "-c", "exit 0"); status != 0 {
+		t.Errorf("waiting for a lock held for 0.6 s: %d, %q; want 0", status, errs)
+	}
+	if took := time.Since(start); took < 500*time.Millisecond {
+		t.Errorf("the lock was taken after %v, while it was held for 0.6 s", took)
+	}
+}
+
+// A command given with a lock runs under it, and flock's status is its own. The lock file is made
+// where it doesn't exist, the lock is held while the command runs, and the command gets a descriptor
+// of it unless -o says not to.
+func TestFileLockCommand(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "lock")
+
+	if status, _, errs := runFileLockIn(t, lock, sh, "-c", "exit 3"); status != 3 {
+		t.Errorf("the command's status: %d, %q; want 3", status, errs)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the lock file wasn't made: %v", err)
+	}
+	if status, _, _ := runFileLockIn(t, lock, sh, "-c", "kill -TERM $$"); status != 143 {
+		t.Errorf("a command killed by SIGTERM: %d, want 128 + 15", status)
+	}
+	if status, _, errs := runFileLockIn(t, dir, sh, "-c", "exit 0"); status != 0 {
+		t.Errorf("a directory as the lock: %d, %q; want 0", status, errs)
+	}
+
+	// -c after the lock runs its command through the user's shell, given it as `-c <command>`; or
+	// through /bin/sh when there is none.
+	userShell, record := filepath.Join(dir, "my-shell"), filepath.Join(dir, "my-shell-ran")
+	shellScript := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + record + "\"\nexit 9\n"
+	if err := os.WriteFile(userShell, []byte(shellScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", userShell)
+	if status, _, errs := runFileLockIn(t, lock, "-c", "exit 4"); status != 9 {
+		t.Errorf("-c after the lock, with SHELL: %d, %q; want the user's shell's 9", status, errs)
+	}
+	if ran, err := os.ReadFile(record); err != nil || string(ran) != "-c\nexit 4\n" {
+		t.Errorf("the user's shell was given %q, %v; want \"-c\" and the command", ran, err)
+	}
+	t.Setenv("SHELL", "")
+	if _, err := os.Stat("/bin/sh"); err == nil {
+		if status, _, errs := runFileLockIn(t, lock, "-c", "exit 6"); status != 6 {
+			t.Errorf("-c without SHELL: %d, %q; want 6", status, errs)
+		}
+	}
+
+	// The lock is held while the command runs, and the command has a descriptor of it.
+	under := func(args ...string) []string {
+		return append([]string{lock}, fileLockHelperCommand(t, args...)...)
+	}
+	if status, _, errs := runFileLockIn(t, under("lock", "-n", lock, sh, "-c", "exit 0")...); status != 1 {
+		t.Errorf("another flock under the lock: %d, %q; want the conflict's 1", status, errs)
+	}
+	if status, _, errs := runFileLockIn(t, under("holds", lock)...); status != 0 {
+		t.Errorf("the command's descriptor of the lock: %d, %q; want 0", status, errs)
+	}
+	// -o keeps the descriptor from the command; the lock is Flock's to hold while the command runs.
+	if status, _, errs := runFileLockIn(t, append([]string{"-o"}, under("holds", lock)...)...); status != 3 {
+		t.Errorf("-o: the command's descriptor of the lock: %d, %q; want 3", status, errs)
+	}
+	if status, _, errs := runFileLockIn(t, append([]string{"-o"}, under("lock", "-n", lock, sh, "-c", "exit 0")...)...); status != 1 {
+		t.Errorf("-o: another flock under the lock: %d, %q; want the conflict's 1", status, errs)
+	}
+
+	// What can't be done is said, with sysexits.h's statuses.
+	for _, c := range []struct {
+		args    []string
+		status  int
+		message string
+	}{
+		{[]string{lock, "no-such-command-xyz"}, exUnavailable, "flock: failed to execute no-such-command-xyz: No such file or directory"},
+		{[]string{filepath.Join(dir, "missing", "lock"), sh, "-c", "true"}, exNoInput, "flock: cannot open lock file"},
+		{nil, exUsage, "missing file descriptor, file or directory"},
+		{[]string{"-n"}, exUsage, "missing file descriptor, file or directory"},
+		{[]string{lock}, exUsage, lock + " is neither a file descriptor number nor a lock given with a command"},
+		{[]string{"-c", "true", lock, "sh"}, exUsage, "-c requires exactly one command argument"},
+		{[]string{"--fd", "5"}, exUsage, "missing command"},
+		{[]string{lock, "-c", sh, "-c"}, exUsage, "-c requires exactly one command argument"},
+		{[]string{"-o", "-F", lock, sh}, exUsage, "the --no-fork and --close options are incompatible"},
+	} {
+		if status, _, errs := runFileLockIn(t, c.args...); status != c.status || !strings.Contains(errs, c.message) {
+			t.Errorf("flock %s: %d, %q; want %d and %q", strings.Join(c.args, " "), status, errs, c.status, c.message)
+		}
+	}
+
+	if _, out, errs := runFileLockIn(t, "--verbose", lock, sh, "-c", "exit 0"); !strings.Contains(out, "flock: getting lock took ") || !strings.Contains(out, "flock: executing "+sh+"\n") || errs != "" {
+		t.Errorf("--verbose: %q, %q", out, errs)
+	}
+	if status, out, _ := runFileLockIn(t, "--version"); status != 0 || !strings.Contains(out, "flock from Flock "+Version) {
+		t.Errorf("--version: %d, %q", status, out)
+	}
+	if status, out, _ := runFileLockIn(t, "-h"); status != 0 || !strings.Contains(out, "flock [options] <file|directory> <command>") {
+		t.Errorf("-h: %d, %q", status, out)
+	}
+}
+
+// -F runs the command in place of flock itself, with the lock: the caller's child is the command, and
+// the command has the lock.
+func TestFileLockNoFork(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The test binary stands in for flock, and is replaced by the command, which tells whether it holds
+	// the lock and which process it is in.
+	run := fileLockHelper(t, append([]string{"lock", "-F", lock}, fileLockHelperCommand(t, "pid-holds", lock)...)...)
+	out, err := run.Output()
+	status := exitStatusOf(t, err)
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	if status != 0 || pid != run.Process.Pid {
+		t.Errorf("-F: status %d, the command's pid %d, flock's pid %d, output %q; want status 0 and the command in flock's place", status, pid, run.Process.Pid, out)
+	}
+}
+
+// The lock functions of Flutter's bin/internal/shared.sh (3.47.7), with the lock directory, the exit
+// trap and the clearing of the message left out, and with giving up after a while instead of waiting
+// forever. The launcher runs _wait_for_lock with the script's source as descriptor 7, and _lock is
+// util-linux's flock whenever `hash flock` finds the command. On macOS the command it finds is Flock's
+// (#95), which until it stood in for the other made every flutter command wait forever for a lock
+// nobody held.
+const flutterLock = `exec 7< "$0"
+_lock () {
+  if hash flock 2>/dev/null; then
+    flock --nonblock --exclusive 7 2>/dev/null
+  elif hash shlock 2>/dev/null; then
+    shlock -f "$1" -p $$
+  else
+    mkdir "$1" 2>/dev/null
+  fi
+}
+_wait_for_lock () {
+  tries=0
+  while ! _lock "$1"; do
+    if [ "$tries" = 0 ]; then
+      printf "Waiting for another flutter command to release the startup lock...\r" >&2
+    fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 50 ] || return 1
+    sleep .1
+  done
+  echo "locked after $tries"
+}
+_wait_for_lock "$1"
+`
+
+// Flutter's launcher takes its lock at once when it's free, and waits, for as long as another flutter
+// command holds it, as it means to.
+func TestFileLockFluttersLauncher(t *testing.T) {
+	fileLockOnPath(t)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "shared.sh")
+	if err := os.WriteFile(script, []byte(flutterLock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(dir, ".upgrade_lock")
+
+	if out, errs, status := runSh(t, script, lock); status != 0 || out != "locked after 0\n" || errs != "" {
+		t.Errorf("nobody holds the lock: status %d, %q, %q; want 0, %q and nothing on stderr", status, out, errs, "locked after 0\n")
+	}
+
+	holdLock(t, script, 700*time.Millisecond)
+	start := time.Now()
+	out, errs, status := runSh(t, script, lock)
+	if status != 0 || !strings.Contains(errs, "Waiting for another flutter command to release the startup lock...") ||
+		!strings.HasPrefix(out, "locked after ") || out == "locked after 0\n" {
+		t.Errorf("another command holds the lock: status %d, %q, %q; want 0, a wait and then the lock", status, out, errs)
+	}
+	if took := time.Since(start); took < 500*time.Millisecond {
+		t.Errorf("the lock was taken after %v, while it was held for 0.7 s", took)
+	}
+}
+
+// The idioms flock(1)'s manual gives for scripts: locking a descriptor the shell opened, and a script
+// that puts itself under its own lock before it runs.
+func TestFileLockScriptIdioms(t *testing.T) {
+	fileLockOnPath(t)
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "lockfile")
+	under := filepath.Join(dir, "under.sh")
+	if err := os.WriteFile(under, []byte(`( flock -n 9 || exit 1; echo held ) 9>"$1"`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, errs, status := runSh(t, under, lock); status != 0 || out != "held\n" || errs != "" {
+		t.Errorf("a free lock: status %d, %q, %q; want 0 and %q", status, out, errs, "held\n")
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the lock file wasn't made by the shell's redirect: %v", err)
+	}
+	holder := openLockFile(t, lock, 0)
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, status := runSh(t, under, lock); status != 1 || out != "" {
+		t.Errorf("a held lock: status %d, %q, %q; want 1 and nothing run under the lock", status, out, errs)
+	}
+
+	job := filepath.Join(dir, "job.sh")
+	body := `#!/bin/sh
+[ "${FLOCKER}" != "$0" ] && exec env FLOCKER="$0" flock -en "$0" "$0" "$@" || :
+echo "running under lock: $*"
+`
+	if err := os.WriteFile(job, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, status := runSh(t, job, "one", "two"); status != 0 || out != "running under lock: one two\n" || errs != "" {
+		t.Errorf("a script locking itself: status %d, %q, %q; want 0 and %q", status, out, errs, "running under lock: one two\n")
+	}
+	holder = openLockFile(t, job, 0)
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, status := runSh(t, job, "one"); status != 1 || out != "" {
+		t.Errorf("a script locking itself while its lock is held: status %d, %q, %q; want 1 and nothing run", status, out, errs)
+	}
+}
+
+// The binary as a script meets it: the `flock` on PATH is Flock's command, which takes Flutter's
+// launcher lock, and is still Flock's for its own commands and for one mistyped.
+func TestFlockBinaryStandsInForFileLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the flock binary")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on PATH")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh on PATH")
+	}
+	dir := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(dir, "flock"), "./cmd/flock")
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the binary: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	script := filepath.Join(dir, "shared.sh")
+	if err := os.WriteFile(script, []byte(flutterLock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, status := runSh(t, script, filepath.Join(dir, ".upgrade_lock")); status != 0 || out != "locked after 0\n" || errs != "" {
+		t.Errorf("Flutter's launcher lock: status %d, %q, %q; want 0 and %q", status, out, errs, "locked after 0\n")
+	}
+
+	for _, c := range []struct {
+		args    []string
+		status  int
+		message string
+	}{
+		{[]string{"version"}, 0, "flock " + Version + "\n"},
+		{[]string{"sttaus"}, 1, `unknown command "sttaus"`},
+		{[]string{"--help"}, 0, "Usage:"},
+	} {
+		out, err := exec.Command("flock", c.args...).CombinedOutput()
+		if status := exitStatusOf(t, err); status != c.status || !strings.Contains(string(out), c.message) {
+			t.Errorf("flock %s: status %d, %q; want %d and %q", strings.Join(c.args, " "), status, out, c.status, c.message)
+		}
+	}
+}
