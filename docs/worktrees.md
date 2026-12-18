@@ -106,6 +106,8 @@ The database Flock made for the worktree before is dropped (after asking).
 
 A worktree's own database goes with the worktree, however it's removed: with Flock, with git, by your agent app or by deleting its folder.
 
+Tests get a database of their own for each run, in every worktree: see [Running tests](tests.md).
+
 ## flock.yml
 
 Settings for a project's worktrees go into `flock.yml` in the project, under `worktrees:`. Commit it, so everyone working on the project gets them. Settings only for your machine go into `flock.local.yml` next to it; keep that one out of git.
