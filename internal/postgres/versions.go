@@ -489,7 +489,10 @@ func (m *Manager) update(ctx context.Context, major, current string, latest bina
 // comes in meanwhile is kept, and the update finishes without starting the major.
 func (m *Manager) updateExtra(ctx context.Context, ms MultiService, id string, r config.PGLineRun) error {
 	undo := func(err error) error {
-		_, _ = ms.ReplaceMajor(r.ID, r.Port)
+		// The new build stays while the configuration may still name it.
+		if _, rerr := ms.ReplaceMajor(r.ID, r.Port); rerr != nil {
+			return fmt.Errorf("PostgreSQL %s did not start, and Flock could not go back to %s: %w", VersionOf(id), VersionOf(r.ID), errors.Join(err, rerr))
+		}
 		_ = os.RemoveAll(m.Installer.Dir(id))
 		return fmt.Errorf("PostgreSQL %s did not start, so Flock kept %s: %w", VersionOf(id), VersionOf(r.ID), err)
 	}

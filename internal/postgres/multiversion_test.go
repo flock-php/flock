@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ type fakeMultiService struct {
 	disableErr error
 	// beforeReplace, when set, runs as ReplaceMajor starts, e.g. to stop PostgreSQL meanwhile.
 	beforeReplace func()
+	// replaceErr, when set, makes ReplaceMajor fail for the builds it returns an error for.
+	replaceErr func(id string) error
 }
 
 func (f *fakeMultiService) EnableMajor(id string, port int) error {
@@ -38,6 +41,11 @@ func (f *fakeMultiService) EnableMajor(id string, port int) error {
 func (f *fakeMultiService) ReplaceMajor(id string, port int) (bool, error) {
 	if f.beforeReplace != nil {
 		f.beforeReplace()
+	}
+	if f.replaceErr != nil {
+		if err := f.replaceErr(id); err != nil {
+			return false, err
+		}
 	}
 	f.extraMu.Lock()
 	defer f.extraMu.Unlock()
@@ -258,5 +266,45 @@ func TestManagerDisableMajorWaitsForOperation(t *testing.T) {
 	done()
 	if err := m.DisableMajor(context.Background(), "17"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestManagerUpdateKeepsNewBuildWhenRollbackFails(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	for _, major := range []string{"18", "17"} {
+		if err := m.Install(ctx, major); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.EnableMajor(ctx, "17", 5555); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing answers on 5555, so the new build doesn't come up; going back to the old one fails.
+	svc.live = true
+	old := ReadyTimeout
+	ReadyTimeout = 300 * time.Millisecond
+	defer func() { ReadyTimeout = old }()
+	svc.replaceErr = func(id string) error {
+		if id == "17.6-build1" {
+			return errors.New("disk full")
+		}
+		return nil
+	}
+
+	srv.Withdraw(Package, "17.6")
+	srv.Publish(Package, "17.7", 1, pkg, nil)
+	err := m.Update(ctx, "17")
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("want the rollback error: %v", err)
+	}
+	if r := svc.ExtraMajors()["17"]; r.ID != "17.7-build1" {
+		t.Fatalf("configured: %+v", r)
+	}
+	if !m.Installer.Installed("17.7-build1") || !m.Installer.Installed("17.6-build1") {
+		t.Fatal("the build the configuration names was removed")
 	}
 }
