@@ -40,8 +40,8 @@ type Settings struct {
 // ReadSettings finds the settings the tests of the project in dir run with, the way Laravel does.
 // Laravel reads $_SERVER, then $_ENV. PHPUnit sets phpunit.xml's <server> in $_SERVER, and its
 // <env> only in $_ENV and putenv (force="true" included), while PHP fills $_SERVER from the
-// environment. So the order is: <server>, the environment (lookup), <env>, then .env.testing,
-// else .env.
+// environment. So the order is: <server>, the environment (lookup), <env>, then the dotenv file:
+// .env.<APP_ENV> when APP_ENV is set and that file exists, else .env.
 //
 // configuration is the file (or directory) PHPUnit is given with --configuration, relative to
 // dir; "" for phpunit.xml, else phpunit.xml.dist; NoConfiguration for none.
@@ -50,15 +50,8 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 	if err != nil {
 		return Settings{}, err
 	}
-	dotenv, err := worktree.ReadDotenv(filepath.Join(dir, ".env.testing"))
-	if errors.Is(err, os.ErrNotExist) {
-		dotenv, err = worktree.ReadDotenv(filepath.Join(dir, ".env"))
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Settings{}, err
-	}
-
-	get := func(key string) (string, bool) {
+	// Set before any dotenv file is read, as Laravel's LoadEnvironmentVariables reads it.
+	beforeDotenv := func(key string) (string, bool) {
 		if v, ok := phpunit[key]; ok && v.server {
 			return v.value, true
 		}
@@ -67,6 +60,16 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		}
 		if v, ok := phpunit[key]; ok {
 			return v.value, true
+		}
+		return "", false
+	}
+	dotenv, err := readDotenv(dir, beforeDotenv)
+	if err != nil {
+		return Settings{}, err
+	}
+	get := func(key string) (string, bool) {
+		if v, ok := beforeDotenv(key); ok {
+			return v, true
 		}
 		if dotenv != nil && dotenv.Has(key) {
 			return dotenv.Get(key), true
@@ -116,11 +119,27 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 	return s, nil
 }
 
+// readDotenv reads the dotenv file Laravel loads: .env.<APP_ENV> when APP_ENV is set and that
+// file exists, else .env; nil when there is none.
+func readDotenv(dir string, get func(string) (string, bool)) (*worktree.Dotenv, error) {
+	if env, _ := get("APP_ENV"); env != "" {
+		dotenv, err := worktree.ReadDotenv(filepath.Join(dir, ".env."+env))
+		if !errors.Is(err, os.ErrNotExist) {
+			return dotenv, err
+		}
+	}
+	dotenv, err := worktree.ReadDotenv(filepath.Join(dir, ".env"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return dotenv, err
+}
+
 // pdoDrivers are the drivers Laravel reads from a URL's scheme, other than the scheme itself.
 var pdoDrivers = map[string]string{"mysql2": "mysql", "postgres": "pgsql", "postgresql": "pgsql", "sqlite3": "sqlite", "mssql": "sqlsrv"}
 
-// applyURL takes the URL's driver, host, port and database over the other settings, as Laravel's
-// ConfigurationUrlParser does.
+// applyURL takes the URL's driver, host, port and database over the other settings, then its
+// query's, as Laravel's ConfigurationUrlParser does.
 func (s *Settings) applyURL() error {
 	u, err := url.Parse(s.URL)
 	if err != nil {
@@ -144,16 +163,34 @@ func (s *Settings) applyURL() error {
 		}
 		s.Database = db
 	}
+	q := u.Query()
+	if v := q.Get("driver"); v != "" {
+		s.Connection = v
+	}
+	if v := q.Get("host"); v != "" {
+		s.Host = v
+	}
+	if port, _ := strconv.Atoi(q.Get("port")); port != 0 {
+		s.Port = port
+	}
+	if v := q.Get("database"); v != "" {
+		s.Database = v
+	}
 	return nil
 }
 
-// WithDatabase is the connection's URL with database name in it; the rest stays as it was.
+// WithDatabase is the connection's URL with database name in it, in its path and in its query's
+// database when it has one; the rest stays as it was.
 func (s Settings) WithDatabase(name string) (string, error) {
 	u, err := url.Parse(s.URL)
 	if err != nil {
 		return "", err
 	}
 	u.Path, u.RawPath = "/"+name, ""
+	if q := u.Query(); q.Has("database") {
+		q.Set("database", name)
+		u.RawQuery = q.Encode()
+	}
 	return u.String(), nil
 }
 
@@ -223,6 +260,7 @@ func readPHPUnit(dir, configuration string) (map[string]phpunitVar, error) {
 
 // Configuration is the PHPUnit configuration args select: the value of -c or --configuration,
 // NoConfiguration for --no-configuration, "" for the default. Arguments after "--" don't count.
+// The value may follow -c in the same argument (-cphpunit.xml), as PHPUnit takes it.
 func Configuration(args []string) string {
 	config := ""
 	for i := 0; i < len(args); i++ {
@@ -237,6 +275,8 @@ func Configuration(args []string) string {
 			i++
 		case strings.HasPrefix(arg, "--configuration="):
 			config = strings.TrimPrefix(arg, "--configuration=")
+		case strings.HasPrefix(arg, "-c") && len(arg) > 2:
+			config = strings.TrimPrefix(arg, "-c")
 		}
 	}
 	return config

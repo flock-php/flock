@@ -134,7 +134,7 @@ The daemon creates the app, so Flock has to be running; the command names each s
 | `flock xdebug [on\|off]` | Send the requests that ask for Xdebug to a PHP pool that loads it |
 | `flock xdebug breakpoints [on\|off]` | Also debug every request of a site with PhpStorm breakpoints |
 | `flock debug <php args...>` | Run PHP with Xdebug, e.g. `flock debug artisan migrate` |
-| `flock test [--keep] [test args...]` | Run the project's tests (Pest, else `php artisan test`, else PHPUnit) on a database of their own, dropped afterwards; `--keep` keeps it. See [Running tests](tests.md) |
+| `flock test [--keep] [test args...]` | Run the project's tests (Pest, else `php artisan test`, else PHPUnit) on a database of their own when they use a database server of Flock's, dropped afterwards; `--keep` keeps it. See [Running tests](tests.md) |
 
 ## AI agents
 

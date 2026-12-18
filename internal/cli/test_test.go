@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -83,11 +84,26 @@ func TestStopRelayIgnoresSignalsDuringCleanup(t *testing.T) {
 	relay := relayStops(cancel)
 	defer relay.stop()
 
-	relay.testsStarted(nil)
+	relay.mu.Lock()
+	relay.started = true
+	relay.mu.Unlock()
 	relay.testsEnded()
 	relay.signals <- os.Interrupt
 	time.Sleep(100 * time.Millisecond)
 	if ctx.Err() != nil {
 		t.Fatal("a signal once the tests are over must not stop the cleanup")
+	}
+}
+
+func TestStopRelayDoesNotStartCancelledTests(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	relay := relayStops(cancel)
+	defer relay.stop()
+	cancel()
+
+	cmd := exec.Command("this-command-must-not-run")
+	started, err := relay.startTests(ctx, cmd)
+	if started || err != nil {
+		t.Fatalf("started=%v err=%v, want neither once a signal cancelled the run", started, err)
 	}
 }

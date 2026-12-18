@@ -32,7 +32,7 @@ const Guideline = `## Flock
 
 - When Flock is running on this machine (` + "`flock status`" + `), it serves this app on a ` + "`.test`" + ` domain (` + "`https://<folder>.test`" + ` by default). Use the ` + "`site_info`" + ` tool of Flock's MCP server, or ` + "`flock sites`" + `, for the exact URL. Don't run ` + "`php artisan serve`" + `.
 - Run ` + "`php`, `composer`, `node` and `npm`" + ` as usual: Flock's shims pick the versions this project uses.
-- When Flock is running, run the tests with ` + "`flock test`" + ` instead of ` + "`php artisan test`" + `, ` + "`vendor/bin/pest`" + ` or ` + "`vendor/bin/phpunit`" + `, with the same arguments: it runs Pest, else ` + "`php artisan test`" + `, on a database of its own for each run, so runs in other worktrees or sessions never collide, ` + "`--parallel`" + ` included.
+- When Flock is running, run the tests with ` + "`flock test`" + ` instead of ` + "`php artisan test`" + `, ` + "`vendor/bin/pest`" + ` or ` + "`vendor/bin/phpunit`" + `, with the same arguments: it runs Pest, else ` + "`php artisan test`" + `, on a database of its own for each run when the tests use Flock's PostgreSQL, MySQL or MariaDB, so runs in other worktrees or sessions don't collide, ` + "`--parallel`" + ` included. Tests on SQLite, another server or ` + "`DB_SOCKET`" + ` run on the database they name, as before.
 - When code uses a PHP extension (imagick, intl, ...), require it in composer.json: ` + "`composer require ext-<name>:*`" + `, so every machine and server installing the project needs it too.
 - If other guidelines describe a different local development server, follow them only when Flock isn't the one serving this app.
 `

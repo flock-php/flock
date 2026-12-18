@@ -72,9 +72,10 @@ func TestBelongs(t *testing.T) {
 
 // fakeServer is a database server in memory.
 type fakeServer struct {
-	mu      sync.Mutex
-	dbs     []string
-	dropErr error
+	mu        sync.Mutex
+	dbs       []string
+	dropErr   error
+	createErr error // returned after creating the database, as when the connection breaks
 }
 
 func (s *fakeServer) Create(_ context.Context, name string) error {
@@ -84,7 +85,7 @@ func (s *fakeServer) Create(_ context.Context, name string) error {
 		return fmt.Errorf("%w: %s", dbserver.ErrExists, name)
 	}
 	s.dbs = append(s.dbs, name)
-	return nil
+	return s.createErr
 }
 
 func (s *fakeServer) Drop(_ context.Context, name string) error {
@@ -281,14 +282,14 @@ func TestSweepSkipsARegistrationReplacedMeanwhile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("app_testing_p1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// ...meanwhile another sweep drops its database and removes it, and a new run of the same
 	// process number registers the same name and holds it.
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows doesn't remove a file another handle has open")
+	}
+	stale, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -311,5 +312,51 @@ func TestSweepSkipsARegistrationReplacedMeanwhile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("the sweep removed the new run's registration")
+	}
+}
+
+func TestStartLeavesParallelDatabasesItDidntMake(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	orphan := Name("app", 1, "") + "_test_1"
+	srv := &fakeServer{dbs: []string{orphan}}
+
+	run, err := Start(ctx, dir, srv, "app", 1, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Name == Name("app", 1, "") {
+		t.Fatalf("took %s although %s exists", run.Name, orphan)
+	}
+	if err := run.Close(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.has(orphan) {
+		t.Fatalf("%s was dropped", orphan)
+	}
+}
+
+func TestUncertainCreateStaysRegistered(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	srv := &fakeServer{createErr: errors.New("connection reset")}
+
+	if _, err := Start(ctx, dir, srv, "app", 1, io.Discard); err == nil {
+		t.Fatal("want the create error")
+	}
+	name := Name("app", 1, "")
+	if !srv.has(name) {
+		t.Fatalf("the fake server should have made %s", name)
+	}
+
+	// The next run drops it.
+	srv.createErr = nil
+	run, err := Start(ctx, dir, srv, "app", 2, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close(ctx, false)
+	if srv.has(name) {
+		t.Fatalf("%s is left after the next run", name)
 	}
 }

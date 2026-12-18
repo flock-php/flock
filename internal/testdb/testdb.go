@@ -120,29 +120,71 @@ func Start(ctx context.Context, dir string, srv Server, base string, pid int, lo
 
 func start(ctx context.Context, dir string, srv Server, name string) (*Run, error) {
 	path := filepath.Join(dir, name+".lock")
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("register the test database %s: %w", name, dbserver.ErrExists)
-	}
+	f, err := register(path)
 	if err != nil {
 		return nil, fmt.Errorf("register the test database %s: %w", name, err)
-	}
-	// Blocks while a sweep holds the new, still empty file; it leaves an empty file alone.
-	if err := lock(f, true); err != nil {
-		f.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
 	r := &Run{Name: name, server: srv, file: f, path: path}
 	if _, err := f.WriteString(name); err != nil {
 		r.release(true)
 		return nil, fmt.Errorf("register the test database %s: %w", name, err)
 	}
-	if err := srv.Create(ctx, name); err != nil {
+
+	// Databases of parallel processes by this name, left by a run that wasn't registered: they
+	// aren't this run's, and Close would drop them.
+	dbs, err := srv.Databases(ctx)
+	if err != nil {
 		r.release(true)
+		return nil, fmt.Errorf("list the databases: %w", err)
+	}
+	for _, db := range dbs {
+		if Belongs(name, db) {
+			r.release(true)
+			return nil, fmt.Errorf("create the test database %s: %w", name, dbserver.ErrExists)
+		}
+	}
+
+	if err := srv.Create(ctx, name); err != nil {
+		// Unless the name was taken, the database may exist even so (the connection broke after
+		// the server made it): the registration then stays, for the next run to drop it.
+		r.release(errors.Is(err, dbserver.ErrExists))
 		return nil, fmt.Errorf("create the test database %s: %w", name, err)
 	}
 	return r, nil
+}
+
+// register creates the registration at path and locks it; an error wrapping dbserver.ErrExists
+// when there is one already.
+func register(path string) (*os.File, error) {
+	for range attempts {
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			return nil, dbserver.ErrExists
+		}
+		if err != nil {
+			return nil, err
+		}
+		// Blocks while a sweep holds the new, still empty file; it leaves an empty file alone.
+		if err := lock(f, true); err != nil {
+			f.Close()
+			_ = os.Remove(path)
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		// When this run paused for longer than setupGrace before locking it, a sweep may have
+		// removed the empty file meanwhile: then make it again.
+		created, err := f.Stat()
+		if err == nil {
+			if current, statErr := os.Stat(path); statErr == nil && os.SameFile(created, current) {
+				return f, nil
+			}
+		}
+		_ = unlock(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("%s keeps being removed", path)
 }
 
 func randomTag() string {

@@ -106,7 +106,7 @@ The database Flock made for the worktree before is dropped (after asking).
 
 A worktree's own database goes with the worktree, however it's removed: with Flock, with git, by your agent app or by deleting its folder.
 
-Tests get a database of their own for each run, in every worktree: see [Running tests](tests.md).
+Tests on a database server of Flock's get a database of their own for each run, in every worktree: see [Running tests](tests.md).
 
 ## flock.yml
 

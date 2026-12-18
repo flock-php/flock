@@ -1,6 +1,6 @@
 # Running tests
 
-`flock test` runs a Laravel project's tests on a database that only this run uses. Test runs in other [worktrees](worktrees.md), in other terminals or by other coding agents never share it, so they can't break each other's runs, for example with `migrate:fresh` on the same database at the same time.
+`flock test` runs a Laravel project's tests on a database that only this run uses. Test runs in other [worktrees](worktrees.md), in other terminals or by other coding agents never share it, so they can't break each other's runs, for example with `migrate:fresh` on the same database at the same time. This holds for the PostgreSQL, MySQL and MariaDB servers Flock runs; tests on SQLite, on another server, or on MySQL or MariaDB through `DB_SOCKET` run as they are, on the database they name, so runs of those can still collide (see [Which database server](#which-database-server)).
 
 ```bash
 cd ~/Code/acme
@@ -31,7 +31,7 @@ Flock then says which database it kept. It's yours from then on: drop it and the
 
 ## Which database server
 
-`flock test` finds the database the tests use the way Laravel does: `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_SOCKET` and `DB_URL` (`DATABASE_URL` before Laravel 11) from the environment, then from `phpunit.xml` (or `phpunit.xml.dist`, or the configuration you give with `-c` or `--configuration`), then from `.env.testing`, else `.env`. A URL's driver, host, port and database win over the other settings, as in Laravel, and Flock puts the run's database in the URL too.
+`flock test` finds the database the tests use the way Laravel does: `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_SOCKET` and `DB_URL` (`DATABASE_URL` before Laravel 11) from the environment, then from `phpunit.xml` (or `phpunit.xml.dist`, or the configuration you give with `-c` or `--configuration`), then from `.env.<APP_ENV>` (`.env.testing` when `APP_ENV` is `testing`), else `.env`. A URL's driver, host, port and database, then its query's (`?database=…`), win over the other settings, as in Laravel, and Flock puts the run's database in the URL too.
 
 - **PostgreSQL, MySQL and MariaDB that Flock runs:** the run gets its own database there.
 - **SQLite, a server Flock doesn't run** (in Docker, on another machine), **or MySQL and MariaDB through `DB_SOCKET`:** the tests run as they are, on the database they name.

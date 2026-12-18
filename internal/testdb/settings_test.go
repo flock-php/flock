@@ -80,11 +80,27 @@ func TestReadSettingsSQLiteAndDefaults(t *testing.T) {
 		t.Fatalf("phpunit.xml's connection: %q", s.Connection)
 	}
 
-	// .env.testing replaces .env; the port defaults to the engine's.
+	// Without APP_ENV, Laravel reads .env.
 	_ = os.Remove(filepath.Join(dir, "phpunit.xml"))
 	s, _ = ReadSettings(dir, "", env(nil))
+	if s.Connection != "pgsql" || s.Database != "acme" {
+		t.Fatalf("without APP_ENV: %+v", s)
+	}
+
+	// With APP_ENV=testing, .env.testing replaces .env; the port defaults to the engine's.
+	s, _ = ReadSettings(dir, "", env(map[string]string{"APP_ENV": "testing"}))
 	if s.Connection != "mysql" || s.Port != 3306 || s.Database != "" || s.Local() {
 		t.Fatalf("got %+v", s)
+	}
+
+	// APP_ENV from phpunit.xml picks the file; one that doesn't exist falls back to .env.
+	write(t, dir, ".env.ci", "DB_CONNECTION=mariadb\n")
+	write(t, dir, "phpunit.xml", `<phpunit><php><env name="APP_ENV" value="ci"/></php></phpunit>`)
+	if s, _ = ReadSettings(dir, "", env(nil)); s.Connection != "mariadb" {
+		t.Fatalf(".env.ci: %+v", s)
+	}
+	if s, _ = ReadSettings(dir, "", env(map[string]string{"APP_ENV": "staging"})); s.Connection != "pgsql" {
+		t.Fatalf("no .env.staging: %+v", s)
 	}
 }
 
@@ -113,6 +129,18 @@ func TestReadSettingsURL(t *testing.T) {
 	u, err := s.WithDatabase("acme_dev_testing_p7")
 	if err != nil || u != "postgresql://postgres@localhost:5433/acme_dev_testing_p7?sslmode=disable" {
 		t.Fatalf("WithDatabase: %q, %v", u, err)
+	}
+
+	// The query's options come after the path, as in Laravel, and the run's database replaces
+	// both.
+	write(t, dir, ".env", "DB_URL=pgsql://127.0.0.1/acme?database=shared&sslmode=disable\n")
+	s, _ = ReadSettings(dir, "", env(nil))
+	if s.Database != "shared" {
+		t.Fatalf("query database: %+v", s)
+	}
+	u, _ = s.WithDatabase("run")
+	if u != "pgsql://127.0.0.1/run?database=run&sslmode=disable" {
+		t.Fatalf("WithDatabase with a query database: %q", u)
 	}
 
 	// Laravel 10's DATABASE_URL, without a database or port: those come from the other settings.
@@ -192,6 +220,7 @@ func TestConfiguration(t *testing.T) {
 		{nil, ""},
 		{[]string{"--filter", "x"}, ""},
 		{[]string{"-c", "phpunit.pgsql.xml"}, "phpunit.pgsql.xml"},
+		{[]string{"-cphpunit.pgsql.xml"}, "phpunit.pgsql.xml"},
 		{[]string{"--configuration", "ci"}, "ci"},
 		{[]string{"--configuration=ci/phpunit.xml", "--parallel"}, "ci/phpunit.xml"},
 		{[]string{"--no-configuration"}, NoConfiguration},

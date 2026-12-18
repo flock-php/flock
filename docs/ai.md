@@ -39,7 +39,7 @@ On Windows the command is `C:\Users\you\AppData\Roaming\Flock\bin\flock.exe`, an
 
 ## What the agent can do
 
-When it connects, the agent learns which site it's working on, its URL and its PHP and Node.js versions. It also learns that Flock always serves the site, so it shouldn't run `php artisan serve`, that `php`, `composer` and `npm` already use the project's versions, and that it should run the tests with [`flock test`](tests.md), on a database of their own.
+When it connects, the agent learns which site it's working on, its URL and its PHP and Node.js versions. It also learns that Flock always serves the site, so it shouldn't run `php artisan serve`, that `php`, `composer` and `npm` already use the project's versions, and that it should run the tests with [`flock test`](tests.md), on a database of their own when they use a PostgreSQL, MySQL or MariaDB server of Flock's.
 
 These tools only read, so most clients run them without asking:
 

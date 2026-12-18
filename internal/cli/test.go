@@ -128,11 +128,7 @@ func testOnOwnDatabase(cmd *cobra.Command, keep bool, args []string) (int, error
 		}
 		lock = run.Lock()
 	}
-	if ctx.Err() != nil {
-		return exitInterrupted, nil // stopped while the database was being made
-	}
-
-	return runTestProcess(relay, path, argv, envutil.Merge(os.Environ(), env), lock)
+	return runTestProcess(ctx, relay, path, argv, envutil.Merge(os.Environ(), env), lock)
 }
 
 // exitInterrupted is the exit code of a run stopped before its tests started, as a shell gives
@@ -181,6 +177,10 @@ func startTestDatabase(ctx context.Context, s *state, dir, configuration string,
 		fmt.Fprintf(log, "flock test: "+why+": the tests run as they are\n", args...)
 		return nil, settings, nil
 	}
+	// Checked first: the cached configuration may name a server the settings don't.
+	if settings.CachedConfig != "" {
+		return nil, settings, fmt.Errorf("Laravel's configuration is cached (%s), so the tests would ignore the database flock test gives them: run `php artisan config:clear` first", settings.CachedConfig)
+	}
 	if !slices.Contains([]string{"pgsql", "mysql", "mariadb"}, settings.Connection) || !settings.Local() {
 		what := settings.Connection
 		if what == "" {
@@ -191,12 +191,6 @@ func startTestDatabase(ctx context.Context, s *state, dir, configuration string,
 	if settings.Socket != "" && settings.Connection != "pgsql" {
 		return asTheyAre("the tests connect through DB_SOCKET (%s), not to a port of Flock's", settings.Socket)
 	}
-	if settings.Fixed != "" {
-		return nil, settings, fmt.Errorf(`phpunit.xml sets %[1]s in <server>, which wins over the database flock test gives the run: use <env name="%[1]s" .../> instead`, settings.Fixed)
-	}
-	if settings.CachedConfig != "" {
-		return nil, settings, fmt.Errorf("Laravel's configuration is cached (%s), so the tests would ignore the database flock test gives them: run `php artisan config:clear` first", settings.CachedConfig)
-	}
 
 	srv, id := dbserver.Lookup(s.root, s.cfg, settings.Connection, settings.Port)
 	switch {
@@ -204,6 +198,8 @@ func startTestDatabase(ctx context.Context, s *state, dir, configuration string,
 		return asTheyAre("no database server of Flock's listens on port %d", settings.Port)
 	case srv == nil:
 		return nil, settings, fmt.Errorf("%s is stopped: start it (`flock services`, or the Flock app), then run the tests again", id)
+	case settings.Fixed != "":
+		return nil, settings, fmt.Errorf(`phpunit.xml sets %[1]s in <server>, which wins over the database flock test gives the run: use <env name="%[1]s" .../> instead`, settings.Fixed)
 	}
 	registry := filepath.Join(s.root, "tests", id+"-"+strconv.Itoa(settings.Port))
 	run, err := testdb.Start(ctx, registry, srv, settings.Database, os.Getpid(), log)
@@ -245,11 +241,20 @@ func relayStops(cancel context.CancelFunc) *stopRelay {
 	return r
 }
 
-// testsStarted sends the signals to the tests until testsEnded.
-func (r *stopRelay) testsStarted(p *os.Process) {
+// startTests starts the tests unless a signal has cancelled ctx already, and sends the signals to
+// them from then on, until testsEnded. It holds the relay meanwhile, so a signal is either handled
+// before (cancelling ctx: started is false) or sent to the tests.
+func (r *stopRelay) startTests(ctx context.Context, cmd *exec.Cmd) (started bool, err error) {
 	r.mu.Lock()
-	r.tests, r.started = p, true
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if ctx.Err() != nil {
+		return false, nil
+	}
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	r.tests, r.started = cmd.Process, true
+	return true, nil
 }
 
 func (r *stopRelay) testsEnded() {
@@ -263,20 +268,24 @@ func (r *stopRelay) stop() {
 	close(r.signals)
 }
 
-// runTestProcess runs the tests and returns their exit code. They get lock, when there is one, so
-// the run's registration stays locked while they run, whatever happens to flock.
-func runTestProcess(relay *stopRelay, path string, argv, env []string, lock *os.File) (int, error) {
+// runTestProcess runs the tests and returns their exit code, or exitInterrupted when a signal
+// stopped the run before they started. They get lock, when there is one, so the run's
+// registration stays locked while they run, whatever happens to flock.
+func runTestProcess(ctx context.Context, relay *stopRelay, path string, argv, env []string, lock *os.File) (int, error) {
 	cmd := exec.Command(path, argv[1:]...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if lock != nil {
 		inheritLock(cmd, lock)
 	}
-	if err := cmd.Start(); err != nil {
+	started, err := relay.startTests(ctx, cmd)
+	if err != nil {
 		return 0, err
 	}
-	relay.testsStarted(cmd.Process)
-	err := cmd.Wait()
+	if !started {
+		return exitInterrupted, nil
+	}
+	err = cmd.Wait()
 	relay.testsEnded()
 
 	var exitErr *exec.ExitError
