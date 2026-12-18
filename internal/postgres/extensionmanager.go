@@ -291,11 +291,16 @@ func (m *Manager) updateExtensionInDatabases(ctx context.Context, major string) 
 	if !m.Service.Live() || !m.Service.Running() {
 		return nil
 	}
+	return m.updateExtensionInDatabasesOn(ctx, major, m.Service.Port())
+}
+
+// updateExtensionInDatabasesOn is updateExtensionInDatabases for major running on port.
+func (m *Manager) updateExtensionInDatabasesOn(ctx context.Context, major string, port int) error {
 	preload := PreloadLibraries(m.root(), major)
 	if len(preload) == 0 {
 		return nil
 	}
-	databases, err := Databases(ctx, m.Service.Port())
+	databases, err := Databases(ctx, port)
 	if err != nil {
 		return err
 	}
@@ -304,7 +309,7 @@ func (m *Manager) updateExtensionInDatabases(ctx context.Context, major string) 
 		for _, name := range preload {
 			e, _ := FindExtension(name)
 			// It must be the first statement of the session, before the old library is loaded.
-			err := Exec(ctx, m.Service.Port(), db, "ALTER EXTENSION "+quoteIdent(e.Creates)+" UPDATE")
+			err := Exec(ctx, port, db, "ALTER EXTENSION "+quoteIdent(e.Creates)+" UPDATE")
 			var pgErr *Error
 			if errors.As(err, &pgErr) && pgErr.Code == sqlstateUndefinedObject {
 				continue // this database doesn't use it

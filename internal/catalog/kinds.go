@@ -102,7 +102,12 @@ func sqlSpec(goos string, p Paths, port int, server, admin string, initialise fu
 		if err != nil {
 			return supervisor.Spec{}, err
 		}
-		args = append(args, "--socket="+filepath.Join(run, server+".sock"))
+		// The active line keeps the socket clients know; a line next to it gets its own.
+		socket := server
+		if p.Instance != "" {
+			socket += "-" + p.Instance
+		}
+		args = append(args, "--socket="+filepath.Join(run, socket+".sock"))
 	}
 	spec := supervisor.Spec{
 		Path:       filepath.Join(p.Dir, "bin", exe(goos, server)),
@@ -516,8 +521,9 @@ func typesense(goos string) *Kind {
 		Env: func(port int) string {
 			return fmt.Sprintf("SCOUT_DRIVER=typesense\nTYPESENSE_HOST=127.0.0.1\nTYPESENSE_PORT=%d\nTYPESENSE_PROTOCOL=http\nTYPESENSE_API_KEY=%s", port, TypesenseKey)
 		},
-		URL:     func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", port) },
-		Prepare: needs("typesense-server"),
+		URL:       func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", port) },
+		Prepare:   needs("typesense-server"),
+		AlsoPorts: func(port int) []int { return []int{port - 1} },
 		Spec: func(p Paths, port int) (supervisor.Spec, error) {
 			return supervisor.Spec{
 				Path: filepath.Join(p.Dir, "typesense-server"),
@@ -547,8 +553,9 @@ func rustfs(goos string) *Kind {
 			return fmt.Sprintf("FILESYSTEM_DISK=s3\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET=laravel\n"+
 				"AWS_ENDPOINT=http://127.0.0.1:%d\nAWS_URL=http://127.0.0.1:%d/laravel\nAWS_USE_PATH_STYLE_ENDPOINT=true", RustFSAccessKey, RustFSSecretKey, port, port)
 		},
-		URL:     func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/rustfs/console/", port+1) },
-		Prepare: needs(exe(goos, "rustfs")),
+		URL:       func(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/rustfs/console/", port+1) },
+		Prepare:   needs(exe(goos, "rustfs")),
+		AlsoPorts: func(port int) []int { return []int{port + 1} },
 		Spec: func(p Paths, port int) (supervisor.Spec, error) {
 			spec := supervisor.Spec{
 				Path: filepath.Join(p.Dir, exe(goos, "rustfs")),

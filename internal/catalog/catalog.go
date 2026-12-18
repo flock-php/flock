@@ -50,6 +50,9 @@ type Paths struct {
 	Log     string // the service's log file
 	Version string
 	Line    string
+	// Instance is "" for the active line, and the line for one that runs next to it: what the
+	// server keeps outside its data directory (a socket) is named after it.
+	Instance string
 }
 
 // Kind is one service of the catalog.
@@ -71,6 +74,9 @@ type Kind struct {
 	Prepare func(dir string) error
 	// Spec prepares the data directory (initialising it the first time) and describes the server.
 	Spec func(p Paths, port int) (supervisor.Spec, error)
+	// AlsoPorts, when set, are the ports the server listens on besides port (Typesense's peering
+	// port, RustFS's console).
+	AlsoPorts func(port int) []int
 	// Env is the .env snippet that connects a Laravel app, URL a connection URL ("" for none).
 	Env func(port int) string
 	URL func(port int) string
@@ -169,10 +175,12 @@ type LineState struct {
 	Latest     string `json:"latest"`
 	Prerelease bool   `json:"prerelease"`
 	Installed  bool   `json:"installed"`
-	Version    string `json:"version"` // the installed version, "" when not installed
-	Active     bool   `json:"active"`  // the installed version is the one that runs
-	Update     bool   `json:"update"`  // Latest (or a newer build of it) can replace Version
-	Yanked     string `json:"yanked"`  // why the installed build was withdrawn, "" when it wasn't
+	Version    string `json:"version"`            // the installed version, "" when not installed
+	Active     bool   `json:"active"`             // the installed version is the one that runs
+	Running    bool   `json:"running"`            // this line is configured to run (active or enabled)
+	RunPort    int    `json:"run_port,omitempty"` // the port this line runs on, when running
+	Update     bool   `json:"update"`             // Latest (or a newer build of it) can replace Version
+	Yanked     string `json:"yanked"`             // why the installed build was withdrawn, "" when it wasn't
 	HasData    bool   `json:"has_data"`
 }
 
@@ -198,8 +206,11 @@ type Manager struct {
 
 	mu   sync.Mutex
 	jobs map[string]*job
-	base context.Context
-	wg   sync.WaitGroup
+	// reserved holds the services whose lines are being enabled or disabled: no install starts
+	// meanwhile, as it would write back the lines it read before.
+	reserved map[string]bool
+	base     context.Context
+	wg       sync.WaitGroup
 }
 
 type job struct {
@@ -334,12 +345,25 @@ func (m *Manager) entry(manifest *binaries.Manifest, k *Kind, cfg *config.Config
 		ids = append(ids, line)
 	}
 	sort.Slice(ids, func(i, j int) bool { return binaries.CompareVersions(ids[i], ids[j]) > 0 })
+	extraLines := map[string]config.LineRun{}
+	if x, ok := cfg.Services.Extra(k.ID); ok {
+		for l, lr := range x.Lines {
+			extraLines[l] = lr
+		}
+	}
 	for _, line := range ids {
 		offer := offers[line]
 		version := versions[line]
 		state := LineState{
 			ID: line, Label: line, Latest: offer.Version, Prerelease: offer.Prerelease, Installed: version != "", Version: version,
 			Active: e.Installed != "" && e.Line == line, HasData: hasData(DataDir(m.root, k.ID, line)),
+		}
+		if state.Active {
+			state.Running = true
+			state.RunPort = e.Port
+		} else if lr, ok := extraLines[line]; ok {
+			state.Running = true
+			state.RunPort = lr.Port
 		}
 		if version != "" {
 			build := buildOf(m.root, k.ID, version, cfg)
@@ -542,19 +566,21 @@ func (m *Manager) Start(id, line string, port int) error {
 		port = current.Port
 	} else {
 		if port == 0 {
-			port = SuggestPort(cfg, id, k.DefaultPort)
+			if port, err = suggestLinePort(cfg, m.kinds, k, id); err != nil {
+				return err
+			}
 		}
 		if err := CheckFree(m.root, port); err != nil {
 			return err
 		}
 	}
-	if err := CheckPort(cfg, id, port); err != nil {
+	if err := checkLinePort(cfg, m.kinds, k, id, port); err != nil {
 		return err
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if j := m.jobs[id]; j != nil && j.State == "running" {
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
 		return fmt.Errorf("%w for %s", ErrBusy, k.Name)
 	}
 	action := "install"
@@ -668,37 +694,112 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 	active, hasActive := cfg.Services.Extra(k.ID)
 	hasActive = hasActive && installed(m.root, k.ID, active.Version)
 	activate := !hasActive || k.LineOf(active.Version) == line
+	// The lines enabled next to the active one; the line installed here when it is one of them.
+	lines := active.Lines
+	enabled, isEnabled := lines[line]
+	isEnabled = isEnabled && !activate
 
-	// A reinstall (a new build of the same version) replaces it: when it is the one running, stop
-	// it first (Windows locks its files).
+	// A reinstall (a new build of the same version) replaces it: when it is one that runs, stop
+	// it first (Windows locks its files). The old build moves aside and comes back, with its
+	// configuration, when the new one isn't installed after all.
+	undo := func() {}
 	dir := Dir(m.root, k.ID, version)
 	if _, err := os.Stat(dir); err == nil {
-		if hasActive && active.Version == version {
-			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveExtra(k.ID); return nil }); err != nil {
+		removeActive := hasActive && active.Version == version
+		removeLine := isEnabled && enabled.Version == version
+		wasRunning := cfg.Services.Running(k.ID)
+		restore := func() {
+			_ = m.mutate(func(cfg *config.Config) error {
+				if removeActive {
+					if _, ok := cfg.Services.Extra(k.ID); !ok {
+						cfg.Services.SetExtra(k.ID, active)
+						cfg.Services.SetRunning(k.ID, wasRunning)
+					}
+				}
+				if removeLine {
+					cfg.Services.SetLine(k.ID, line, enabled)
+				}
+				return nil
+			})
+		}
+		if removeActive {
+			err := m.mutate(func(cfg *config.Config) error {
+				cfg.Services.RemoveExtra(k.ID)
+				// Its enabled lines stop with it but keep their ports, so nothing else takes them
+				// before it comes back.
+				if len(active.Lines) > 0 {
+					cfg.Services.SetExtra(k.ID, config.Extra{Lines: active.Lines})
+				}
+				return nil
+			})
+			if err != nil {
 				return err
 			}
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		if removeLine {
+			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveLine(k.ID, line); return nil }); err != nil {
+				restore()
+				return err
+			}
+		}
+		previous := filepath.Join(tmp, "previous")
+		if err := os.Rename(dir, previous); err != nil {
+			restore()
 			return err
+		}
+		undo = func() {
+			_ = os.RemoveAll(dir)
+			if os.Rename(previous, dir) == nil {
+				restore()
+			}
 		}
 	}
 	if err := os.Rename(staged, dir); err != nil {
+		undo()
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, buildFile), []byte(strconv.Itoa(offer.Build)), 0o644); err != nil {
+		undo()
 		return err
 	}
 
 	if activate {
 		err = m.mutate(func(cfg *config.Config) error {
-			if err := CheckPort(cfg, k.ID, port); err != nil {
+			if err := checkLinePort(cfg, m.kinds, k, k.ID, port); err != nil {
 				return err
 			}
-			cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: offer.Build, Port: port})
+			// The lines enabled next to it keep running. A reinstall removed the entry above, so
+			// they come from the configuration read before it.
+			keep := lines
+			if x, ok := cfg.Services.Extra(k.ID); ok {
+				keep = x.Lines
+			}
+			var runs map[string]config.LineRun
+			for l, lr := range keep {
+				if l == line {
+					continue
+				}
+				if runs == nil {
+					runs = map[string]config.LineRun{}
+				}
+				runs[l] = lr
+			}
+			cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: offer.Build, Port: port, Lines: runs})
 			cfg.Services.SetRunning(k.ID, true)
 			return nil
 		})
 		if err != nil {
+			undo()
+			return err
+		}
+	} else if isEnabled {
+		// An enabled line moves to the new version on its port before the old version goes.
+		err = m.mutate(func(cfg *config.Config) error {
+			cfg.Services.SetLine(k.ID, line, config.LineRun{Version: version, Build: offer.Build, Port: enabled.Port})
+			return nil
+		})
+		if err != nil {
+			undo()
 			return err
 		}
 	}
@@ -759,10 +860,32 @@ func (m *Manager) idle(id string) (*Kind, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if j := m.jobs[id]; j != nil && j.State == "running" {
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
 		return nil, fmt.Errorf("%w for %s", ErrBusy, k.Name)
 	}
 	return k, nil
+}
+
+// reserve is idle, and keeps installs of id from starting until release is called.
+func (m *Manager) reserve(id string) (k *Kind, release func(), err error) {
+	k, err = m.Kind(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
+		return nil, nil, fmt.Errorf("%w for %s", ErrBusy, k.Name)
+	}
+	if m.reserved == nil {
+		m.reserved = map[string]bool{}
+	}
+	m.reserved[id] = true
+	return k, func() {
+		m.mu.Lock()
+		delete(m.reserved, id)
+		m.mu.Unlock()
+	}, nil
 }
 
 // Activate makes an installed line the one that runs, on the service's port, and switches the
@@ -798,7 +921,16 @@ func (m *Manager) use(cfg *config.Config, k *Kind, version string) {
 	if port == 0 {
 		port = SuggestPort(cfg, k.ID, k.DefaultPort)
 	}
-	cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: buildOf(m.root, k.ID, version, cfg), Port: port})
+	x, _ := cfg.Services.Extra(k.ID)
+	lines := x.Lines
+	newLine := k.LineOf(version)
+	if lines != nil {
+		delete(lines, newLine)
+		if len(lines) == 0 {
+			lines = nil
+		}
+	}
+	cfg.Services.SetExtra(k.ID, config.Extra{Version: version, Build: buildOf(m.root, k.ID, version, cfg), Port: port, Lines: lines})
 	cfg.Services.SetRunning(k.ID, true)
 }
 
@@ -829,6 +961,7 @@ func (m *Manager) Uninstall(id, line string, deleteData bool) error {
 	}
 	// Stop it first (Windows locks the files of a running server).
 	err = m.mutate(func(cfg *config.Config) error {
+		cfg.Services.RemoveLine(id, line)
 		x, ok := cfg.Services.Extra(id)
 		if !ok || k.LineOf(x.Version) != line {
 			return nil
@@ -879,6 +1012,142 @@ func Spec(root string, k *Kind, x config.Extra) (supervisor.Spec, error) {
 	}
 	spec.Name, spec.LogFile = k.ID, p.Log
 	return spec, nil
+}
+
+// LineSpec describes the server of a non-active line of service k on its own port. The process
+// name includes the line so the daemon can run it alongside the active one.
+func LineSpec(root string, k *Kind, lr config.LineRun) (supervisor.Spec, error) {
+	if !installed(root, k.ID, lr.Version) {
+		return supervisor.Spec{}, fmt.Errorf("version %s is not installed", lr.Version)
+	}
+	p := PathsOf(root, k, lr.Version)
+	if p.Line == "" {
+		return supervisor.Spec{}, fmt.Errorf("version %s is not one Flock offers", lr.Version)
+	}
+	if err := os.MkdirAll(p.Data, 0o700); err != nil {
+		return supervisor.Spec{}, err
+	}
+	p.Instance = p.Line
+	spec, err := k.Spec(p, lr.Port)
+	if err != nil {
+		return supervisor.Spec{}, err
+	}
+	spec.Name = k.ID + "-" + p.Line
+	spec.LogFile = LogFile(root, k.ID+"-"+p.Line)
+	return spec, nil
+}
+
+// EnableLine makes an installed line run on its own port alongside the active line. The daemon
+// starts it on the next config reload. This is the multi-version abstraction: any catalog service
+// (MySQL, MariaDB, MongoDB, ...) can run several lines at once through this method.
+func (m *Manager) EnableLine(id, line string, port int) error {
+	k, release, err := m.reserve(id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	version := installedLines(m.root, k)[line]
+	if version == "" {
+		return fmt.Errorf("%w: %s %s is not installed", ErrInvalid, k.Name, line)
+	}
+	return m.mutate(func(cfg *config.Config) error {
+		x, ok := cfg.Services.Extra(id)
+		if !ok {
+			return fmt.Errorf("%w: %s is not installed", ErrInvalid, k.Name)
+		}
+		if k.LineOf(x.Version) == line {
+			return nil // already the active line
+		}
+		if port == 0 {
+			if port, err = suggestLinePort(cfg, m.kinds, k, id+"-"+line); err != nil {
+				return err
+			}
+		}
+		if err := checkLinePort(cfg, m.kinds, k, id+"-"+line, port); err != nil {
+			return err
+		}
+		build := buildOf(m.root, k.ID, version, cfg)
+		cfg.Services.SetLine(id, line, config.LineRun{Version: version, Build: build, Port: port})
+		cfg.Services.SetRunning(id, true)
+		return nil
+	})
+}
+
+// checkLinePort is CheckPort for lineID, k itself or a line of k, which also checks the ports the
+// services of kinds listen on besides their own (AlsoPorts), and the other ports lineID listens on
+// against every Flock service.
+func checkLinePort(cfg *config.Config, kinds []*Kind, k *Kind, lineID string, port int) error {
+	if err := CheckPort(cfg, lineID, port); err != nil {
+		return err
+	}
+	used := cfg.UsedPorts(lineID)
+	for _, o := range kinds {
+		x, ok := cfg.Services.Extras[o.ID]
+		if !ok || o.AlsoPorts == nil {
+			continue
+		}
+		if x.Version != "" && o.ID != lineID {
+			for _, q := range o.AlsoPorts(x.Port) {
+				used[q] = o.ID
+			}
+		}
+		for l, lr := range x.Lines {
+			if o.ID+"-"+l != lineID {
+				for _, q := range o.AlsoPorts(lr.Port) {
+					used[q] = o.ID + "-" + l
+				}
+			}
+		}
+	}
+	if other, taken := used[port]; taken {
+		return fmt.Errorf("%w: port %d is used by Flock's %s service", ErrInvalid, port, other)
+	}
+	if k.AlsoPorts == nil {
+		return nil
+	}
+	for _, q := range k.AlsoPorts(port) {
+		if q < 1024 || q > 65535 {
+			return fmt.Errorf("%w: %s on port %d also needs port %d, which must be between 1024 and 65535", ErrInvalid, k.Name, port, q)
+		}
+		if other, taken := used[q]; taken {
+			return fmt.Errorf("%w: %s on port %d also needs port %d, which Flock's %s service uses", ErrInvalid, k.Name, port, q, other)
+		}
+	}
+	return nil
+}
+
+// suggestLinePort is SuggestPort for lineID, k itself or a line of k, checking like checkLinePort
+// and the ports in AlsoPorts too. It fails when none of the ports it tries is free.
+func suggestLinePort(cfg *config.Config, kinds []*Kind, k *Kind, lineID string) (int, error) {
+	for p := k.DefaultPort; p < k.DefaultPort+100 && p <= 65535; p++ {
+		if checkLinePort(cfg, kinds, k, lineID, p) != nil || !ports.Free("127.0.0.1", p) {
+			continue
+		}
+		free := true
+		if k.AlsoPorts != nil {
+			for _, q := range k.AlsoPorts(p) {
+				free = free && ports.Free("127.0.0.1", q)
+			}
+		}
+		if free {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("%w: no free port for %s near %d", ErrInvalid, k.Name, k.DefaultPort)
+}
+
+// DisableLine stops a running non-active line. Its install and data stay.
+func (m *Manager) DisableLine(id, line string) error {
+	// Like EnableLine: an install that runs would write the line back when it commits.
+	_, release, err := m.reserve(id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return m.mutate(func(cfg *config.Config) error {
+		cfg.Services.RemoveLine(id, line)
+		return nil
+	})
 }
 
 // HTTPClient downloads the packages (tests replace it).

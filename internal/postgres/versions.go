@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"flock/internal/binaries"
+	"flock/internal/config"
 	"flock/internal/ports"
 )
 
@@ -20,6 +23,7 @@ var (
 	ErrNotInstalled = errors.New("not installed")
 	ErrBusy         = errors.New("another PostgreSQL operation is in progress")
 	ErrPortTaken    = errors.New("PostgreSQL's port is taken")
+	ErrInvalidPort  = errors.New("invalid port")
 )
 
 // Service is how the Manager changes and observes the PostgreSQL service: the daemon (through
@@ -39,6 +43,43 @@ type Service interface {
 	// Reload applies the current configuration again: the server restarts when its command line
 	// changed, e.g. a preloaded extension was installed.
 	Reload() error
+}
+
+// MultiService extends Service with multi-version support: running non-active majors alongside
+// the active one, each on its own port. The daemon applies the change at once; without a daemon,
+// the CLI only records it in config.json. EnableMajor picks a port for 0 and rejects an invalid
+// or taken one (see ExtraPort).
+type MultiService interface {
+	Service
+	EnableMajor(id string, port int) error
+	// ReplaceMajor points an enabled non-active major at the build id on port, without switching
+	// PostgreSQL on: an update keeps a stopped service stopped. It reports whether PostgreSQL is
+	// switched on in the configuration it saved, so the caller knows whether the major starts.
+	ReplaceMajor(id string, port int) (running bool, err error)
+	DisableMajor(major string) error
+	ExtraMajors() map[string]config.PGLineRun
+}
+
+// ExtraPort returns the port for major to run on next to the active one: port when it is valid
+// and no other Flock service is configured on it, or, for 0, the first free port after PostgreSQL's.
+// Call it in the same config change that stores the port.
+func ExtraPort(cfg *config.Config, major string, port int) (int, error) {
+	used := cfg.UsedPorts("postgres-" + major)
+	if port == 0 {
+		for p := cfg.Ports.Postgres + 1; p < cfg.Ports.Postgres+100 && p <= 65535; p++ {
+			if _, taken := used[p]; !taken && ports.Free("127.0.0.1", p) {
+				return p, nil
+			}
+		}
+		return 0, fmt.Errorf("%w: no free port near %d", ErrPortTaken, cfg.Ports.Postgres)
+	}
+	if port < 1024 || port > 65535 {
+		return 0, fmt.Errorf("%w: port must be between 1024 and 65535", ErrInvalidPort)
+	}
+	if other, taken := used[port]; taken {
+		return 0, fmt.Errorf("%w: port %d is used by Flock's %s service", ErrPortTaken, port, other)
+	}
+	return port, nil
 }
 
 // Versions is the state of every offered or installed major (GET /v1/postgres/versions).
@@ -62,10 +103,12 @@ type MajorVersion struct {
 	Prerelease bool     `json:"prerelease"`
 	Yanked     string   `json:"yanked"` // why the installed build was withdrawn, "" when it wasn't
 	Active     bool     `json:"active"`
+	Running    bool     `json:"running"`            // this major is configured to run (active or enabled)
+	RunPort    int      `json:"run_port,omitempty"` // the port this major runs on, when running
 	HasData    bool     `json:"has_data"`
 	DataSize   int64    `json:"data_size"`
 	EOL        string   `json:"eol"`
-	Busy       string   `json:"busy"`       // "" | "installing" | "updating" | "switching" | "uninstalling"
+	Busy       string   `json:"busy"`       // "" | "installing" | "updating" | "switching" | "uninstalling" | "enabling"
 	Extensions []string `json:"extensions"` // names of the extensions installed for it
 }
 
@@ -207,6 +250,11 @@ func (m *Manager) Versions() Versions {
 	}
 	sortMajors(list)
 
+	var extras map[string]config.PGLineRun
+	if ms, ok := m.Service.(MultiService); ok {
+		extras = ms.ExtraMajors()
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, major := range list {
@@ -219,6 +267,13 @@ func (m *Manager) Versions() Versions {
 			EOL:        EndOfLife[major],
 			Busy:       m.busy[major],
 			Extensions: InstalledExtensions(m.root(), major),
+		}
+		if v.Active {
+			v.Running = true
+			v.RunPort = out.Port
+		} else if r, ok := extras[major]; ok {
+			v.Running = true
+			v.RunPort = r.Port
 		}
 		offer, ok := available[major]
 		if ok {
@@ -418,8 +473,43 @@ func (m *Manager) update(ctx context.Context, major, current string, latest bina
 				return fmt.Errorf("PostgreSQL %s did not start, so Flock kept %s: %w", VersionOf(id), VersionOf(current), err)
 			}
 		}
+	} else if ms, ok := m.Service.(MultiService); ok {
+		// A major enabled next to the active one moves to the new build on its port.
+		if r, ok := ms.ExtraMajors()[major]; ok {
+			if err := m.updateExtra(ctx, ms, id, r); err != nil {
+				return err
+			}
+		}
 	}
 	m.removeOthers(major, id)
+	return nil
+}
+
+// updateExtra switches the enabled non-active major of id from the build r runs to id, on r's
+// port. When the new build doesn't come up, it goes back to r's and removes id. It waits for the
+// new build only when PostgreSQL is still switched on as the replacement is saved: a stop that
+// comes in meanwhile is kept, and the update finishes without starting the major.
+func (m *Manager) updateExtra(ctx context.Context, ms MultiService, id string, r config.PGLineRun) error {
+	undo := func(err error) error {
+		// The new build stays while the configuration may still name it.
+		if _, rerr := ms.ReplaceMajor(r.ID, r.Port); rerr != nil {
+			return fmt.Errorf("PostgreSQL %s did not start, and Flock could not go back to %s: %w", VersionOf(id), VersionOf(r.ID), errors.Join(err, rerr))
+		}
+		_ = os.RemoveAll(m.Installer.Dir(id))
+		return fmt.Errorf("PostgreSQL %s did not start, so Flock kept %s: %w", VersionOf(id), VersionOf(r.ID), err)
+	}
+	if err := m.prepare(id); err != nil {
+		return err
+	}
+	running, err := ms.ReplaceMajor(id, r.Port)
+	if err != nil {
+		return undo(err)
+	}
+	if running {
+		if err := m.waitPort(ctx, r.Port, nil); err != nil {
+			return undo(err)
+		}
+	}
 	return nil
 }
 
@@ -476,6 +566,12 @@ func (m *Manager) activate(ctx context.Context, id, previous string) error {
 	if err := m.prepare(id); err != nil {
 		return err
 	}
+	// A major enabled next to the active one stops before its cluster is started as the active one.
+	if ms, ok := m.Service.(MultiService); ok {
+		if err := ms.DisableMajor(MajorOf(id)); err != nil {
+			return err
+		}
+	}
 	if err := m.Service.Apply(id, true); err != nil {
 		return err
 	}
@@ -505,6 +601,16 @@ func (m *Manager) Uninstall(ctx context.Context, major string, deleteData bool) 
 		return fmt.Errorf("PostgreSQL %s is %w", major, ErrNotInstalled)
 	}
 
+	// Stop it first when it runs next to the active major (Windows locks the files of a running
+	// server). This always applies the configuration, so a retry after a removal that was saved
+	// but not applied still stops the process.
+	ms, multi := m.Service.(MultiService)
+	if multi {
+		if err := ms.DisableMajor(major); err != nil {
+			return err
+		}
+	}
+
 	if active != "" && MajorOf(active) == major {
 		var others []string
 		for other := range installed {
@@ -518,6 +624,12 @@ func (m *Manager) Uninstall(ctx context.Context, major string, deleteData bool) 
 			next = installed[others[0]]
 			if err := m.prepare(next); err != nil {
 				return err
+			}
+			// When it ran next to this one, it stops there before it takes over its cluster.
+			if multi {
+				if err := ms.DisableMajor(others[0]); err != nil {
+					return err
+				}
 			}
 		}
 		// The newest other major takes over and is started (switched on when it was off).
@@ -543,6 +655,92 @@ func (m *Manager) Uninstall(ctx context.Context, major string, deleteData bool) 
 	return nil
 }
 
+// EnableMajor makes an installed non-active major run on its own port alongside the active one.
+// The daemon starts it on the next reload.
+func (m *Manager) EnableMajor(ctx context.Context, major string, port int) error {
+	done, err := m.begin(major, "enabling")
+	if err != nil {
+		return err
+	}
+	defer done()
+
+	active, _ := m.Service.Active()
+	id := m.installedByMajor(active)[major]
+	if id == "" {
+		return fmt.Errorf("PostgreSQL %s is %w", major, ErrNotInstalled)
+	}
+	if MajorOf(active) == major {
+		return nil // already the active major
+	}
+	ms, ok := m.Service.(MultiService)
+	if !ok {
+		return errors.New("running several PostgreSQL versions is not supported here")
+	}
+	if err := m.prepare(id); err != nil {
+		return err
+	}
+	if err := ms.EnableMajor(id, port); err != nil {
+		return err
+	}
+	// Like activate: a preloaded extension updated while the major didn't run leaves its databases
+	// naming the old version. They are updated on the major's own port once it answers.
+	r, ok := ms.ExtraMajors()[major]
+	if !ok || !m.Service.Live() || len(PreloadLibraries(m.root(), major)) == 0 {
+		return nil
+	}
+	if err := m.waitPort(ctx, r.Port, nil); err != nil {
+		return fmt.Errorf("PostgreSQL %s is enabled on port %d but did not start: %w", major, r.Port, err)
+	}
+	// A port asked for is only checked against Flock's configuration: another PostgreSQL may
+	// answer on it. Its databases are not the major's to change.
+	if err := servesCluster(ctx, r.Port, DataDir(m.root(), major)); err != nil {
+		return fmt.Errorf("PostgreSQL %s is enabled on port %d, but %w", major, r.Port, err)
+	}
+	return m.updateExtensionInDatabasesOn(ctx, major, r.Port)
+}
+
+// servesCluster checks that the server on port runs the cluster in dataDir.
+func servesCluster(ctx context.Context, port int, dataDir string) error {
+	rows, err := query(ctx, port, "postgres", "SHOW data_directory")
+	if err != nil {
+		return fmt.Errorf("the server there could not be identified: %w", err)
+	}
+	if len(rows) != 1 || !sameDir(rows[0], dataDir) {
+		return fmt.Errorf("the server there is not Flock's (its data directory is %q)", strings.Join(rows, ", "))
+	}
+	return nil
+}
+
+func sameDir(a, b string) bool {
+	clean := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		p = filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			p = strings.ToLower(p)
+		}
+		return p
+	}
+	return clean(a) == clean(b)
+}
+
+// DisableMajor stops a running non-active major. Its install and data stay.
+func (m *Manager) DisableMajor(ctx context.Context, major string) error {
+	// Like the other operations, so an update can't bring back a major disabled while it runs.
+	done, err := m.begin(major, "disabling")
+	if err != nil {
+		return err
+	}
+	defer done()
+
+	ms, ok := m.Service.(MultiService)
+	if !ok {
+		return errors.New("running several PostgreSQL versions is not supported here")
+	}
+	return ms.DisableMajor(major)
+}
+
 // prepare makes sure id's major has a cluster, so a failing initdb is reported to the caller
 // instead of only as a daemon warning, and that its extensions are linked into it.
 func (m *Manager) prepare(id string) error {
@@ -555,6 +753,11 @@ func (m *Manager) prepare(id string) error {
 
 // waitReady waits until the service's postgres runs and accepts connections.
 func (m *Manager) waitReady(ctx context.Context) error {
+	return m.waitPort(ctx, m.Service.Port(), m.Service.Running)
+}
+
+// waitPort waits until a server answers on port; up, when set, reports whether its process runs.
+func (m *Manager) waitPort(ctx context.Context, port int, up func() bool) error {
 	if !m.Service.Live() {
 		return nil
 	}
@@ -562,9 +765,9 @@ func (m *Manager) waitReady(ctx context.Context) error {
 	defer cancel()
 	var lastErr error = errors.New("not running")
 	for {
-		if m.Service.Running() {
+		if up == nil || up() {
 			pingCtx, pingCancel := context.WithTimeout(ctx, 3*time.Second)
-			lastErr = Exec(pingCtx, m.Service.Port(), "postgres", "SELECT 1")
+			lastErr = Exec(pingCtx, port, "postgres", "SELECT 1")
 			pingCancel()
 			if lastErr == nil {
 				return nil
