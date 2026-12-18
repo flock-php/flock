@@ -290,6 +290,58 @@ func TestEnableLineChecksTypesensePeeringPort(t *testing.T) {
 	}
 }
 
+func TestActiveReinstallKeepsLinePortsTaken(t *testing.T) {
+	m, srv, root := newTestManager(t, testKind())
+	srv.Publish("mysql", "9.7.2", 1, mysqlPackage(t, "9.7.2"), nil)
+	srv.Publish("mysql", "8.4.11", 1, mysqlPackage(t, "8.4.11"), nil)
+	if err := m.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	port, linePort := freePort(t), freePort(t)
+	for _, line := range []string{"9.7", "8.4"} {
+		if err := m.Start("mysql", line, map[string]int{"9.7": port}[line]); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+	}
+	if err := m.EnableLine("mysql", "8.4", linePort); err != nil {
+		t.Fatal(err)
+	}
+
+	// Every configuration the reinstall saves still has the enabled line's port taken.
+	mutate := m.mutate
+	freed := 0
+	m.mutate = func(f func(*config.Config) error) error {
+		err := mutate(f)
+		cfg, lerr := config.Load(root)
+		if lerr != nil {
+			t.Error(lerr)
+			return err
+		}
+		if _, taken := cfg.UsedPorts("other")[linePort]; !taken {
+			freed++
+		}
+		return err
+	}
+	srv.Publish("mysql", "9.7.2", 2, mysqlPackage(t, "9.7.2 build 2"), nil)
+	_ = m.Check(context.Background())
+	if err := m.Start("mysql", "9.7", 0); err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	m.mutate = mutate
+	if freed > 0 {
+		t.Fatalf("the enabled line's port was free during the reinstall (%d times)", freed)
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := cfg.Services.Extra("mysql"); x.Build != 2 || x.Lines["8.4"].Port != linePort {
+		t.Fatalf("after the reinstall: %+v", x)
+	}
+}
+
 func TestEnableLineChecksOtherServicesExtraPorts(t *testing.T) {
 	kinds := map[string]*Kind{}
 	for _, k := range Kinds("darwin") {

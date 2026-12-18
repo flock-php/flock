@@ -723,7 +723,16 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 			})
 		}
 		if removeActive {
-			if err := m.mutate(func(cfg *config.Config) error { cfg.Services.RemoveExtra(k.ID); return nil }); err != nil {
+			err := m.mutate(func(cfg *config.Config) error {
+				cfg.Services.RemoveExtra(k.ID)
+				// Its enabled lines stop with it but keep their ports, so nothing else takes them
+				// before it comes back.
+				if len(active.Lines) > 0 {
+					cfg.Services.SetExtra(k.ID, config.Extra{Lines: active.Lines})
+				}
+				return nil
+			})
+			if err != nil {
 				return err
 			}
 		}
