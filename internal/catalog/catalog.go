@@ -74,6 +74,9 @@ type Kind struct {
 	Prepare func(dir string) error
 	// Spec prepares the data directory (initialising it the first time) and describes the server.
 	Spec func(p Paths, port int) (supervisor.Spec, error)
+	// AlsoPorts, when set, are the ports the server listens on besides port (Typesense's peering
+	// port, RustFS's console).
+	AlsoPorts func(port int) []int
 	// Env is the .env snippet that connects a Laravel app, URL a connection URL ("" for none).
 	Env func(port int) string
 	URL func(port int) string
@@ -1045,9 +1048,9 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 			return nil // already the active line
 		}
 		if port == 0 {
-			port = SuggestPort(cfg, id+"-"+line, k.DefaultPort)
+			port = suggestLinePort(cfg, k, id+"-"+line)
 		}
-		if err := CheckPort(cfg, id+"-"+line, port); err != nil {
+		if err := checkLinePort(cfg, k, id+"-"+line, port); err != nil {
 			return err
 		}
 		build := buildOf(m.root, k.ID, version, cfg)
@@ -1055,6 +1058,61 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 		cfg.Services.SetRunning(id, true)
 		return nil
 	})
+}
+
+// checkLinePort is CheckPort for lineID, a line of k, which also checks the other ports the line
+// listens on (AlsoPorts) against every Flock service, including the other ports of k's lines.
+func checkLinePort(cfg *config.Config, k *Kind, lineID string, port int) error {
+	if err := CheckPort(cfg, lineID, port); err != nil || k.AlsoPorts == nil {
+		return err
+	}
+	used := cfg.UsedPorts(lineID)
+	if x, ok := cfg.Services.Extra(k.ID); ok {
+		if x.Version != "" && k.ID != lineID {
+			for _, q := range k.AlsoPorts(x.Port) {
+				used[q] = k.ID
+			}
+		}
+		for l, lr := range x.Lines {
+			if k.ID+"-"+l != lineID {
+				for _, q := range k.AlsoPorts(lr.Port) {
+					used[q] = k.ID + "-" + l
+				}
+			}
+		}
+	}
+	if other, taken := used[port]; taken {
+		return fmt.Errorf("%w: port %d is used by Flock's %s service", ErrInvalid, port, other)
+	}
+	for _, q := range k.AlsoPorts(port) {
+		if q < 1024 || q > 65535 {
+			return fmt.Errorf("%w: %s on port %d also needs port %d, which must be between 1024 and 65535", ErrInvalid, k.Name, port, q)
+		}
+		if other, taken := used[q]; taken {
+			return fmt.Errorf("%w: %s on port %d also needs port %d, which Flock's %s service uses", ErrInvalid, k.Name, port, q, other)
+		}
+	}
+	return nil
+}
+
+// suggestLinePort is SuggestPort for lineID, a line of k, checking the ports in AlsoPorts too.
+func suggestLinePort(cfg *config.Config, k *Kind, lineID string) int {
+	if k.AlsoPorts == nil {
+		return SuggestPort(cfg, lineID, k.DefaultPort)
+	}
+	for p := k.DefaultPort; p < k.DefaultPort+100 && p <= 65535; p++ {
+		if checkLinePort(cfg, k, lineID, p) != nil || !ports.Free("127.0.0.1", p) {
+			continue
+		}
+		free := true
+		for _, q := range k.AlsoPorts(p) {
+			free = free && ports.Free("127.0.0.1", q)
+		}
+		if free {
+			return p
+		}
+	}
+	return k.DefaultPort
 }
 
 // DisableLine stops a running non-active line. Its install and data stay.

@@ -245,3 +245,46 @@ func TestInstallWaitsForEnableAndDisable(t *testing.T) {
 	}
 	m.Wait()
 }
+
+func TestEnableLineChecksTypesensePeeringPort(t *testing.T) {
+	var k *Kind
+	for _, kind := range Kinds("darwin") {
+		if kind.ID == "typesense" {
+			k = kind
+		}
+	}
+	m, _, root := newTestManager(t, k)
+	// The active major runs its API on base and peers on base-1.
+	base := freePort(t)
+	k.DefaultPort = base
+	for _, v := range []string{"30.0", "29.0"} {
+		if err := os.MkdirAll(Dir(root, "typesense", v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	cfg.Services.SetExtra("typesense", config.Extra{Version: "30.0", Port: base})
+	if err := cfg.Save(root); err != nil {
+		t.Fatal(err)
+	}
+
+	// Its API port would be base+1, peering on base: the active API.
+	if err := m.EnableLine("typesense", "29", base+1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("peering on the active API port: %v", err)
+	}
+	// Its API port would be the active one's peering port.
+	if err := m.EnableLine("typesense", "29", base-1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("API on the active peering port: %v", err)
+	}
+	if err := m.EnableLine("typesense", "29", 0); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, _ := cfg.Services.Extra("typesense")
+	if p := x.Lines["29"].Port; p-1 == base || p == base || p == base-1 {
+		t.Fatalf("suggested port %d collides with the active major on %d", p, base)
+	}
+}
