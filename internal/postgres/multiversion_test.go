@@ -308,3 +308,41 @@ func TestManagerUpdateKeepsNewBuildWhenRollbackFails(t *testing.T) {
 		t.Fatal("the build the configuration names was removed")
 	}
 }
+
+func TestManagerEnableMajorUpdatesPreloadedExtensions(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	srv.Publish(ExtensionPackage("pgvector", "17"), "0.8.7", 1, extPackage(t, "vector"), nil)
+	srv.Publish(ExtensionPackage("timescaledb", "17"), "2.30.2", 1, extPackage(t, "timescaledb"), nil)
+	if err := m.Install(ctx, "18"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Install(ctx, "17", "pgvector"); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing answers on the major's port.
+	svc.live = true
+	old := ReadyTimeout
+	ReadyTimeout = 300 * time.Millisecond
+	defer func() { ReadyTimeout = old }()
+	port := 5555
+
+	// Without a preloaded extension there is nothing to update, so it doesn't wait.
+	if err := m.EnableMajor(ctx, "17", port); err != nil {
+		t.Fatal(err)
+	}
+	// With one, the major's databases are updated on its port: that needs it to answer.
+	if err := m.InstallExtension(ctx, "17", "timescaledb"); err != nil {
+		t.Fatal(err)
+	}
+	err := m.EnableMajor(ctx, "17", port)
+	if err == nil || !strings.Contains(err.Error(), "5555") {
+		t.Fatalf("want the major's port to be waited for: %v", err)
+	}
+	if r := svc.ExtraMajors()["17"]; r.Port != port {
+		t.Fatalf("enabled: %+v", r)
+	}
+}

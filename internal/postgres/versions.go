@@ -677,7 +677,19 @@ func (m *Manager) EnableMajor(ctx context.Context, major string, port int) error
 	if err := m.prepare(id); err != nil {
 		return err
 	}
-	return ms.EnableMajor(id, port)
+	if err := ms.EnableMajor(id, port); err != nil {
+		return err
+	}
+	// Like activate: a preloaded extension updated while the major didn't run leaves its databases
+	// naming the old version. They are updated on the major's own port once it answers.
+	r, ok := ms.ExtraMajors()[major]
+	if !ok || !m.Service.Live() || len(PreloadLibraries(m.root(), major)) == 0 {
+		return nil
+	}
+	if err := m.waitPort(ctx, r.Port, nil); err != nil {
+		return fmt.Errorf("PostgreSQL %s is enabled on port %d but did not start: %w", major, r.Port, err)
+	}
+	return m.updateExtensionInDatabasesOn(ctx, major, r.Port)
 }
 
 // DisableMajor stops a running non-active major. Its install and data stay.
