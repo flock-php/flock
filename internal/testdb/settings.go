@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -88,7 +89,7 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		Socket:     value("DB_SOCKET"),
 	}
 	s.Port, _ = strconv.Atoi(value("DB_PORT"))
-	for _, key := range []string{"DB_URL", "DATABASE_URL"} {
+	for _, key := range urlKeys(dir) {
 		if v := value(key); v != "" {
 			s.URLKey, s.URL = key, v
 			if err := s.applyURL(); err != nil {
@@ -117,6 +118,23 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		s.CachedConfig = cache
 	}
 	return s, nil
+}
+
+// urlKeys are the variables the project's config/database.php reads its connections' URL from:
+// DB_URL since Laravel 11, DATABASE_URL before, none when it reads neither. Without that file,
+// DB_URL, else DATABASE_URL.
+func urlKeys(dir string) []string {
+	config, err := os.ReadFile(filepath.Join(dir, "config", "database.php"))
+	if err != nil {
+		return []string{"DB_URL", "DATABASE_URL"}
+	}
+	var keys []string
+	for _, key := range []string{"DB_URL", "DATABASE_URL"} {
+		if regexp.MustCompile(`env\(\s*['"]` + key + `['"]`).Match(config) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // readDotenv reads the dotenv file Laravel loads: .env.<APP_ENV> when APP_ENV is set and that

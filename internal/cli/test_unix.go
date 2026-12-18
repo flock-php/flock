@@ -11,12 +11,11 @@ import (
 // stopSignals are the signals that would stop flock test while the tests run.
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
-// forwardSignal passes sig on to the tests. Ctrl+C in a terminal reaches them already (they are
-// in its foreground process group), so then it isn't sent twice.
-func forwardSignal(p *os.Process, sig os.Signal, fromTerminal bool) {
-	if sig == os.Interrupt && fromTerminal {
-		return
-	}
+// forwardSignal passes sig on to the tests. Ctrl+C in a terminal may have reached them already
+// (they are in its foreground process group), but flock can't tell: it may have come from kill,
+// or before the tests were forked. A second interrupt to tests that are stopping is harmless; a
+// lost one would leave them running.
+func forwardSignal(p *os.Process, sig os.Signal) {
 	_ = p.Signal(sig)
 }
 

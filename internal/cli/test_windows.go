@@ -15,7 +15,7 @@ var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 // forwardSignal does nothing: the tests share flock's console, so Ctrl+C and closing it reach
 // them already, and Windows can't send them a signal.
-func forwardSignal(*os.Process, os.Signal, bool) {}
+func forwardSignal(*os.Process, os.Signal) {}
 
 // exitCode is the tests' exit code.
 func exitCode(err *exec.ExitError) int { return err.ExitCode() }

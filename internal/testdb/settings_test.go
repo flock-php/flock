@@ -267,3 +267,31 @@ func TestReadSettingsDotenvReferences(t *testing.T) {
 		t.Fatalf("from the environment: %+v", s)
 	}
 }
+
+func TestReadSettingsURLKeyTheConfigReads(t *testing.T) {
+	dir := t.TempDir()
+	// A DATABASE_URL left from before Laravel 11, which reads DB_URL only.
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=shared\nDATABASE_URL=sqlite:///unused.db\n")
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DB_URL')]]];`)
+	s, _ := ReadSettings(dir, "", env(nil))
+	if s.Connection != "pgsql" || s.Database != "shared" || s.URLKey != "" {
+		t.Fatalf("Laravel 11: %+v", s)
+	}
+
+	// Laravel 10's config reads DATABASE_URL.
+	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env("DATABASE_URL")]]];`)
+	if s, _ = ReadSettings(dir, "", env(nil)); s.URLKey != "DATABASE_URL" || s.Connection != "sqlite" {
+		t.Fatalf("Laravel 10: %+v", s)
+	}
+}
+
+func TestReadSettingsCommentWithoutSpace(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".env", "DB_CONNECTION=pgsql#prod\nDB_DATABASE=\"acme#1\"\n")
+	if s, _ := ReadSettings(dir, "", env(nil)); s.Connection != "pgsql" || s.Database != "acme#1" {
+		t.Fatalf("got %+v", s)
+	}
+}

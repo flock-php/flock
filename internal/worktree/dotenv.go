@@ -87,7 +87,8 @@ func (d *Dotenv) resolve(i int, raw string, env func(string) (string, bool)) str
 	})
 }
 
-// unquote is a value as written without its quotes. An unquoted value ends at a comment.
+// unquote is a value as written without its quotes. An unquoted value ends at a comment, which
+// starts at a # even without a space before it, as in phpdotenv.
 func unquote(raw string) string {
 	if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') {
 		if end := strings.IndexByte(raw[1:], raw[0]); end >= 0 {
@@ -98,7 +99,7 @@ func unquote(raw string) string {
 			return value
 		}
 	}
-	if i := strings.Index(raw, " #"); i >= 0 {
+	if i := strings.IndexByte(raw, '#'); i >= 0 {
 		raw = raw[:i]
 	}
 	return strings.TrimSpace(raw)

@@ -224,7 +224,6 @@ type stopRelay struct {
 func relayStops(cancel context.CancelFunc) *stopRelay {
 	r := &stopRelay{signals: make(chan os.Signal, 1), cancel: cancel}
 	signal.Notify(r.signals, stopSignals...)
-	fromTerminal := interactive()
 	go func() {
 		for sig := range r.signals {
 			// Under the lock, so startTests can't start the tests between this check and
@@ -232,7 +231,7 @@ func relayStops(cancel context.CancelFunc) *stopRelay {
 			r.mu.Lock()
 			switch {
 			case r.tests != nil:
-				forwardSignal(r.tests, sig, fromTerminal)
+				forwardSignal(r.tests, sig)
 			case !r.started:
 				r.cancel()
 			}
