@@ -1,8 +1,12 @@
 package postgres
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -344,5 +348,121 @@ func TestManagerEnableMajorUpdatesPreloadedExtensions(t *testing.T) {
 	}
 	if r := svc.ExtraMajors()["17"]; r.Port != port {
 		t.Fatalf("enabled: %+v", r)
+	}
+}
+
+// fakeServer answers the simple query protocol on a free port: SHOW data_directory with dataDir,
+// the list of databases with "app", anything else with no rows. It records the queries it gets.
+type fakeServer struct {
+	port    int
+	dataDir string
+	mu      sync.Mutex
+	queries []string
+}
+
+func newFakeServer(t *testing.T, dataDir string) *fakeServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	s := &fakeServer{port: ln.Addr().(*net.TCPAddr).Port, dataDir: dataDir}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(conn)
+		}
+	}()
+	return s
+}
+
+func (s *fakeServer) serve(conn net.Conn) {
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	var size uint32
+	if binary.Read(r, binary.BigEndian, &size) != nil || size < 4 {
+		return
+	}
+	if _, err := io.ReadFull(r, make([]byte, size-4)); err != nil {
+		return
+	}
+	ready := message('Z', []byte{'I'})
+	_, _ = conn.Write(append(message('R', make([]byte, 4)), ready...))
+	for {
+		kind, err := r.ReadByte()
+		if err != nil || binary.Read(r, binary.BigEndian, &size) != nil || size < 4 {
+			return
+		}
+		body := make([]byte, size-4)
+		if _, err := io.ReadFull(r, body); err != nil || kind != 'Q' {
+			return
+		}
+		sql := strings.TrimSuffix(string(body), "\x00")
+		s.mu.Lock()
+		s.queries = append(s.queries, sql)
+		s.mu.Unlock()
+		var out []byte
+		row := func(v string) {
+			d := binary.BigEndian.AppendUint16(nil, 1)
+			d = binary.BigEndian.AppendUint32(d, uint32(len(v)))
+			out = append(out, message('D', append(d, v...))...)
+		}
+		switch {
+		case strings.Contains(sql, "data_directory"):
+			row(s.dataDir)
+		case strings.Contains(sql, "pg_database"):
+			row("app")
+		}
+		_, _ = conn.Write(append(out, ready...))
+	}
+}
+
+func (s *fakeServer) updated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, q := range s.queries {
+		if strings.HasPrefix(q, "ALTER EXTENSION") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestManagerEnableMajorChecksTheServerOnItsPort(t *testing.T) {
+	m, svc, srv := newMultiTestManager(t)
+	ctx := context.Background()
+	pkg := pgPackage(t)
+	srv.Publish(Package, "17.6", 1, pkg, nil)
+	srv.Publish(Package, "18.6", 1, pkg, nil)
+	srv.Publish(ExtensionPackage("timescaledb", "17"), "2.30.2", 1, extPackage(t, "timescaledb"), nil)
+	if err := m.Install(ctx, "18"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Install(ctx, "17", "timescaledb"); err != nil {
+		t.Fatal(err)
+	}
+	svc.live = true
+
+	// Another PostgreSQL answers on the port asked for: its databases stay as they are.
+	other := newFakeServer(t, t.TempDir())
+	err := m.EnableMajor(ctx, "17", other.port)
+	if err == nil || !strings.Contains(err.Error(), "not Flock's") {
+		t.Fatalf("want the server to be rejected: %v", err)
+	}
+	if other.updated() {
+		t.Fatal("extensions updated on another server")
+	}
+
+	// The major's own cluster is updated.
+	own := newFakeServer(t, DataDir(m.root(), "17"))
+	if err := m.EnableMajor(ctx, "17", own.port); err != nil {
+		t.Fatal(err)
+	}
+	if !own.updated() {
+		t.Fatal("extensions not updated on the major's server")
 	}
 }

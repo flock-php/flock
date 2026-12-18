@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -689,7 +691,38 @@ func (m *Manager) EnableMajor(ctx context.Context, major string, port int) error
 	if err := m.waitPort(ctx, r.Port, nil); err != nil {
 		return fmt.Errorf("PostgreSQL %s is enabled on port %d but did not start: %w", major, r.Port, err)
 	}
+	// A port asked for is only checked against Flock's configuration: another PostgreSQL may
+	// answer on it. Its databases are not the major's to change.
+	if err := servesCluster(ctx, r.Port, DataDir(m.root(), major)); err != nil {
+		return fmt.Errorf("PostgreSQL %s is enabled on port %d, but %w", major, r.Port, err)
+	}
 	return m.updateExtensionInDatabasesOn(ctx, major, r.Port)
+}
+
+// servesCluster checks that the server on port runs the cluster in dataDir.
+func servesCluster(ctx context.Context, port int, dataDir string) error {
+	rows, err := query(ctx, port, "postgres", "SHOW data_directory")
+	if err != nil {
+		return fmt.Errorf("the server there could not be identified: %w", err)
+	}
+	if len(rows) != 1 || !sameDir(rows[0], dataDir) {
+		return fmt.Errorf("the server there is not Flock's (its data directory is %q)", strings.Join(rows, ", "))
+	}
+	return nil
+}
+
+func sameDir(a, b string) bool {
+	clean := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		p = filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			p = strings.ToLower(p)
+		}
+		return p
+	}
+	return clean(a) == clean(b)
 }
 
 // DisableMajor stops a running non-active major. Its install and data stay.
