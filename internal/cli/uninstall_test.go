@@ -16,7 +16,7 @@ func fakeRoot(t *testing.T) (root, cache string) {
 	t.Cleanup(func() { outsideDirs = outside })
 
 	for _, f := range []string{
-		"config.json", "api.json", "hosts.txt", "notes.txt",
+		"config.json", "api.json", "hosts.txt", "notes.txt", "test-databases.json", "test-databases.json.tmp",
 		"bin/flock.exe", "php/8.4/bin/php.exe", "node/22.11.0/node.exe", "certs/ca.key", "log/daemon.log",
 		"mail/1.eml", "tools/composer.phar", "frankenphp/8.4/frankenphp.exe", "cloudflared/cloudflared.exe",
 		"services/postgres/18.6/bin/postgres.exe", "services/postgres/data/PG_VERSION",
@@ -55,7 +55,7 @@ func TestUninstallKeepsSettingsAndDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"config.json", "notes.txt", "services/postgres/data/PG_VERSION", "services/postgres/extensions/custom/18/lib/hello.so"}
+	want := []string{"config.json", "notes.txt", "services/postgres/data/PG_VERSION", "services/postgres/extensions/custom/18/lib/hello.so", "test-databases.json"}
 	if got := remaining(t, root); !slices.Equal(got, want) {
 		t.Fatalf("left %v, want %v", got, want)
 	}

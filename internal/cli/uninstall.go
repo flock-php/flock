@@ -16,10 +16,12 @@ import (
 var (
 	// rebuildable: programs, downloads, certificates, logs and runtime files.
 	rebuildable = []string{"bin", "cache", "caddy", "certs", "log", "mail", "dumps", "tools", "php", "node", "node-global", "frankenphp", "cloudflared", "rust", "go", "laravel-cli", "run",
-		"api.json", "flockd.sock", "hosts.txt", "hosts.txt.tmp", "hosts-helper-blocked", "config.json.tmp", "stopped"}
+		"api.json", "flockd.sock", "hosts.txt", "hosts.txt.tmp", "hosts-helper-blocked", "config.json.tmp", "test-databases.json.tmp", "stopped"}
 	// userData survives a plain uninstall: sites, parked folders and settings, and in services/
-	// each service's data/ (the PostgreSQL, Valkey, MySQL, Redis, ... databases; per version line).
-	userData = []string{"config.json", "services"}
+	// each service's data/ (the PostgreSQL, Valkey, MySQL, Redis, ... databases; per version line),
+	// and the databases Flock made for test runs, with the list that says which they are: kept
+	// together, so that Flock still knows what it may drop after a reinstall.
+	userData = []string{"config.json", "services", "test-databases.json"}
 	// clutter is what Finder and Explorer leave in a folder that was opened; a purge deletes it so
 	// the data dir itself can go.
 	clutter = []string{".DS_Store", "Thumbs.db", "desktop.ini"}
