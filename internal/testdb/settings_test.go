@@ -3,6 +3,7 @@ package testdb
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -293,5 +294,39 @@ func TestReadSettingsCommentWithoutSpace(t *testing.T) {
 	write(t, dir, ".env", "DB_CONNECTION=pgsql#prod\nDB_DATABASE=\"acme#1\"\n")
 	if s, _ := ReadSettings(dir, "", env(nil)); s.Connection != "pgsql" || s.Database != "acme#1" {
 		t.Fatalf("got %+v", s)
+	}
+}
+
+func TestURLKeys(t *testing.T) {
+	config := `<?php
+// 'url' => env('DATABASE_URL'), in a comment
+return [
+    'default' => env('DB_CONNECTION', 'sqlite'),
+    'connections' => [
+        'mysql' => ['driver' => 'mysql', 'url' => env('DB_URL')],
+        'pgsql' => array(
+            'driver' => 'pgsql',
+            /* 'url' => env('DB_URL'), */
+            'url' => env ( "DATABASE_URL" ),
+            'search_path' => 'public', # [not a bracket
+        ),
+    ],
+];`
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "config/database.php", config)
+	for connection, want := range map[string][]string{
+		"pgsql":   {"DATABASE_URL"},
+		"mysql":   {"DB_URL"},
+		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside
+	} {
+		if got := urlKeys(dir, connection); !slices.Equal(got, want) {
+			t.Errorf("urlKeys(%s) = %v, want %v", connection, got, want)
+		}
+	}
+	if got := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(got, []string{"DB_URL", "DATABASE_URL"}) {
+		t.Errorf("without config/database.php: %v", got)
 	}
 }

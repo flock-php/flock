@@ -278,6 +278,8 @@ func runTestProcess(ctx context.Context, relay *stopRelay, path string, argv, en
 	if lock != nil {
 		inheritLock(cmd, lock)
 	}
+	restore := foregroundTests(cmd)
+	defer restore()
 	started, err := relay.startTests(ctx, cmd)
 	if err != nil {
 		return 0, err
@@ -287,6 +289,7 @@ func runTestProcess(ctx context.Context, relay *stopRelay, path string, argv, en
 	}
 	err = cmd.Wait()
 	relay.testsEnded()
+	restore()
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {

@@ -17,6 +17,9 @@ var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 // them already, and Windows can't send them a signal.
 func forwardSignal(*os.Process, os.Signal) {}
 
+// foregroundTests does nothing: Windows has no terminal process groups to hand over.
+func foregroundTests(*exec.Cmd) (restore func()) { return func() {} }
+
 // exitCode is the tests' exit code.
 func exitCode(err *exec.ExitError) int { return err.ExitCode() }
 
