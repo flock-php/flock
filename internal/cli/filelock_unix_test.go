@@ -77,6 +77,8 @@ func TestParseFileLock(t *testing.T) {
 		{name: "an empty conflict status", args: []string{"--conflict-exit-code="}, err: "invalid exit code (allowed values: 0-255)"},
 		{name: "an empty timeout", args: []string{"--timeout="}, err: "invalid timeout"},
 		{name: "a timeout no duration holds", args: []string{"-w", "1e10"}, err: "invalid timeout"},
+		{name: "the first timeout no duration holds", args: []string{"-w", "9223372036.854776"}, err: "invalid timeout"},
+		{name: "the last timeout a duration holds", args: []string{"-w", "9223372036"}, want: fileLock{timed: true, timeout: 9223372036 * time.Second, conflict: 1, fd: -1}},
 		{name: "a descriptor no process has", args: []string{"--fd", "4294967296"}, err: "invalid file descriptor"},
 	} {
 		got, operands, err := parseFileLock(c.args)
@@ -206,7 +208,8 @@ func exitStatusOf(t *testing.T, err error) int {
 // TestFileLockHelperProcess is the test binary as the other tests run it. After `--`:
 //
 //	lock <flock arguments>  what Flock's `flock` does with them, as the `flock` on PATH runs it
-//	holds <lock>            0 when the lock it was started under is a descriptor it has, 3 when not
+//	holds <lock>            0 when the lock it was started under is a descriptor it has (a standard
+//	                        stream included), 3 when not
 //	pid-holds <lock>        the same, after printing its process ID
 //
 // A plain run of the tests has nothing after `--`, and this does nothing.
@@ -233,7 +236,7 @@ func TestFileLockHelperProcess(t *testing.T) {
 			os.Exit(98)
 		}
 		lock := st.Sys().(*syscall.Stat_t)
-		for fd := 3; fd < 64; fd++ {
+		for fd := 0; fd < 64; fd++ {
 			var opened syscall.Stat_t
 			// A descriptor of the lock is one of the same open file, and locking it again is no conflict;
 			// the same file opened again would conflict.
@@ -422,6 +425,42 @@ func TestFileLockCommand(t *testing.T) {
 	}
 	if status, _, errs := runFileLockIn(t, withCaller("-o")...); status != 3 {
 		t.Errorf("-o --fd: the command's descriptor of the lock: %d, %q; want 3", status, errs)
+	}
+
+	// A standard stream can be the lock (`flock -o --fd 0 … < lock`): without -o the command has it as
+	// that stream, and with -o it doesn't, while the lock is held for as long as the command runs.
+	stream := filepath.Join(dir, "stream")
+	stdin := openLockFile(t, stream, os.O_CREATE)
+	for _, c := range []struct {
+		args   []string
+		status int
+		what   string
+	}{
+		{[]string{"--fd", "0"}, 0, "--fd 0"},
+		{[]string{"-o", "--fd", "0"}, 3, "-o --fd 0"},
+	} {
+		run := fileLockHelper(t, append([]string{"lock"}, append(c.args, fileLockHelperCommand(t, "holds", stream)...)...)...)
+		run.Stdin = stdin
+		_, err := run.Output()
+		if status := exitStatusOf(t, err); status != c.status {
+			t.Errorf("%s with the lock as stdin: %d, %q; want %d", c.what, status, run.Stderr, c.status)
+		}
+	}
+
+	// The command's own descriptor 3 (`exec 3>log`) is not replaced by the lock's.
+	log := filepath.Join(dir, "log")
+	logFile, err := os.OpenFile(log, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logFile.Close() })
+	under3 := fileLockHelper(t, append([]string{"lock", lock}, append([]string{sh}, "-c", "printf protected >&3")...)...)
+	under3.ExtraFiles = []*os.File{logFile}
+	if _, err := under3.Output(); exitStatusOf(t, err) != 0 {
+		t.Errorf("a command writing to its own descriptor 3 under the lock: %v", err)
+	}
+	if written, err := os.ReadFile(log); err != nil || string(written) != "protected" {
+		t.Errorf("a command writing to its own descriptor 3 under the lock wrote %q, %v; want %q", written, err, "protected")
 	}
 
 	// -o keeps the descriptor from the command; the lock is Flock's to hold while the command runs.

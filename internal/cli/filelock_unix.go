@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -183,7 +182,7 @@ func (o *fileLock) set(opt fileLockFlag) error {
 			o.command, o.viaShell = opt.value, true
 		case "w":
 			secs, err := strconv.ParseFloat(opt.value, 64)
-			if err != nil || secs < 0 || secs > math.MaxInt64/float64(time.Second) || math.IsNaN(secs) || math.IsInf(secs, 0) {
+			if err != nil || secs < 0 || math.IsNaN(secs) || secs*float64(time.Second) >= math.MaxInt64 {
 				return errors.New("invalid timeout")
 			}
 			o.timeout, o.timed = time.Duration(secs*float64(time.Second)), true
@@ -305,34 +304,33 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 	}
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-
-	// The command gets a descriptor of the lock, unless -o: a lock lasts while any copy of the descriptor
-	// is open, so the command, and what it starts, hold it too.
-	var held *os.File
-	switch {
-	case o.close:
-		// A descriptor the caller opened, as a shell's `exec 9>lock` does, isn't close-on-exec; this
+	if o.close {
+		// A descriptor the caller opened, as a shell's `exec 9>lock` does, isn't close-on-exec: this
 		// process's copy of it is made so, which touches no other process's.
 		syscall.CloseOnExec(fd)
-	case file != nil:
-		held = file
-	default:
-		// A descriptor the caller opened is the caller's to close: the copy is what the command gets.
+		// A standard stream that is the lock (`flock -o --fd 0 … < lock`) isn't given to the command
+		// either, though the other streams are.
+		switch fd {
+		case 0:
+			c.Stdin = nil
+		case 1:
+			c.Stdout = nil
+		case 2:
+			c.Stderr = nil
+		}
+	} else if file != nil {
+		// The command gets a descriptor of the lock, at a number of its own, so that nothing the caller
+		// left to the command (`exec 3>log`) is replaced: a lock lasts while any copy of the descriptor
+		// is open, so the command, and what it starts, hold it too. What Go opens is close-on-exec;
+		// this copy isn't. A descriptor the caller opened is the caller's, and is inherited as it is.
 		kept, err := syscall.Dup(fd)
 		if err != nil {
 			fmt.Fprintf(stderr, "flock: %s: %s\n", target, fileLockError(err))
 			return exDataErr
 		}
-		held = os.NewFile(uintptr(kept), target)
-	}
-	if held != nil {
-		c.ExtraFiles = []*os.File{held}
+		defer syscall.Close(kept)
 	}
 	err = c.Run()
-	runtime.KeepAlive(held)
-	if held != nil && held != file {
-		held.Close()
-	}
 	return fileLockCommandStatus(argv[0], err, stderr)
 }
 
