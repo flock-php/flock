@@ -26,18 +26,41 @@ func CreateDatabase(ctx context.Context, root, id, version string, port int, nam
 // ExecSQL runs sql as root with no password in the installed version of MySQL or MariaDB (id) on
 // port. The error is the client's message.
 func ExecSQL(ctx context.Context, root, id, version string, port int, sql string) error {
+	_, err := runSQL(ctx, root, id, version, port, sql)
+	return err
+}
+
+// QuerySQL runs sql like ExecSQL and returns the lines of its output, without column names.
+func QuerySQL(ctx context.Context, root, id, version string, port int, sql string) ([]string, error) {
+	out, err := runSQL(ctx, root, id, version, port, sql, "--batch", "--skip-column-names")
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+// runSQL runs sql with the client and returns what it printed; the error is its message.
+func runSQL(ctx context.Context, root, id, version string, port int, sql string, args ...string) (string, error) {
 	client, err := Tool(root, id, version, "client")
 	if err != nil {
-		return err
+		return "", err
 	}
-	out, err := exec.CommandContext(ctx, client, append(Connect(port), "-e", sql)...).CombinedOutput()
-	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("%s", msg)
+	var stdout, stderr strings.Builder
+	cmd := exec.CommandContext(ctx, client, append(append(Connect(port), args...), "-e", sql)...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String() + "\n" + stdout.String()); msg != "" {
+			return "", fmt.Errorf("%s", msg)
 		}
-		return err
+		return "", err
 	}
-	return nil
+	return stdout.String(), nil
 }
 
 // Connect are the client arguments that connect to the server on port as root with no password,
