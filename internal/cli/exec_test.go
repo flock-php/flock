@@ -239,6 +239,7 @@ func TestMySQLClientsUseTheInstalledServer(t *testing.T) {
 	s := &state{root: root, cfg: cfg}
 	t.Setenv("MYSQL_TCP_PORT", "")
 	t.Setenv("MYSQL_UNIX_PORT", "")
+	t.Setenv("MYSQL_HOST", "")
 	for _, tool := range []string{"mysql", "mysqldump"} {
 		if _, _, _, err := resolveTool(s, "/x", tool, nil); !errors.Is(err, errMySQLMissing) {
 			t.Fatalf("nothing installed: %s: %v", tool, err)
@@ -277,6 +278,17 @@ func TestMySQLClientsUseTheInstalledServer(t *testing.T) {
 		if want := defaults(3306, socket); !envIs(env, want...) {
 			t.Fatalf("%s: env is %v, want %v", tool, env, want)
 		}
+	}
+
+	// MYSQL_HOST naming another machine: nothing is defaulted, as mysqldump would end up in
+	// Flock's server instead of there. This machine keeps the defaults.
+	t.Setenv("MYSQL_HOST", "db.example.com")
+	if _, _, env, _ := resolveTool(s, "/x", "mysqldump", nil); len(env) != 0 {
+		t.Fatalf("another machine: nothing must be defaulted, got %v", env)
+	}
+	t.Setenv("MYSQL_HOST", "127.0.0.1")
+	if _, _, env, _ := resolveTool(s, "/x", "mysqldump", nil); !envIs(env, defaults(3306, socket)...) {
+		t.Fatalf("this machine: env is %v, want %v", env, defaults(3306, socket))
 	}
 
 	// A variable the user set still wins: then only the socket is defaulted.

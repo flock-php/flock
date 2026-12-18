@@ -115,7 +115,7 @@ DB_USERNAME=root
 DB_PASSWORD=
 ```
 
-`mysql` and `mysqldump` are on your PATH: MySQL's when MySQL is installed, else MariaDB's. Given no host, they connect to that server, so `mysql -uroot` opens Flock's MySQL. A host you give, your own `MYSQL_UNIX_PORT` or `MYSQL_TCP_PORT`, or an option file still wins. When neither is installed, running one offers to install MySQL and start it.
+`mysql` and `mysqldump` are on your PATH: MySQL's when MySQL is installed, else MariaDB's. Given no host, they connect to that server, through its socket, so `mysql -uroot` opens Flock's MySQL. `MYSQL_TCP_PORT` holds its port for connections over TCP, so to reach another server, name the host too: `-h127.0.0.1 -P3307`. A host you give, your own variables, or an option file still win. When neither is installed, running one offers to install MySQL and start it.
 
 ### MongoDB
 

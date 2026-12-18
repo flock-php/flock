@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,10 +15,63 @@ import (
 	"testing"
 
 	"flock/internal/api"
+	"flock/internal/catalog"
+	"flock/internal/config"
 	"flock/internal/golang"
 	"flock/internal/node"
 	"flock/internal/php"
 )
+
+// A shim that offered to install a service runs its command again afterwards: the install must
+// have made the service known to the command, not only put it on disk.
+func TestInstallCatalogServiceMakesTheServiceKnown(t *testing.T) {
+	// A short path: the daemon's socket in it must fit a Unix socket address.
+	root, err := os.MkdirTemp("", "flk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	s := &state{root: root, cfg: withDefaults()}
+	bin := filepath.Join(catalog.Dir(root, "mysql", "9.7.4"), "bin", exeName("mysql"))
+	t.Setenv("MYSQL_TCP_PORT", "")
+	if _, _, _, err := resolveTool(s, "/x", "mysql", nil); !errors.Is(err, errMySQLMissing) {
+		t.Fatalf("before the install: %v", err)
+	}
+
+	// The daemon puts the files there, saves the configuration and reports the service without a job.
+	socket := filepath.Join(root, "flockd.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("no unix sockets here: %v", err)
+	}
+	installed := catalog.Catalog{Services: []catalog.Entry{{ID: "mysql", Name: "MySQL", Installed: "9.7.4", Port: 3306}}}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			saved, _ := json.Marshal(map[string]any{"services": map[string]any{"extras": map[string]any{
+				"mysql": config.Extra{Version: "9.7.4", Port: 3306}}}})
+			if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if err := errors.Join(os.WriteFile(bin, nil, 0o755), os.WriteFile(filepath.Join(root, "config.json"), saved, 0o600)); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(installed)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	var out bytes.Buffer
+	if err := installCatalogService(context.Background(), s, "mysql", "", 0, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	path, _, env, err := resolveTool(s, "/x", "mysql", nil)
+	if err != nil || path != bin || !slices.Contains(env, "MYSQL_TCP_PORT=3306") {
+		t.Fatalf("after the install: %s %v %v", path, env, err)
+	}
+}
 
 // The shims only offer an install for these typed errors, so they must survive resolveTool.
 func TestMissingVersionsAreTypedErrors(t *testing.T) {

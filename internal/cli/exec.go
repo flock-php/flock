@@ -221,8 +221,14 @@ func resolveTool(s *state, cwd, tool string, args []string) (path string, argv, 
 		// Default to Flock's server; explicit flags, option files and MYSQL_* variables still win.
 		// Given no host, the clients connect through the default socket, not to 127.0.0.1:port,
 		// and MYSQL_HOST is not enough: MySQL's mysqldump ignores it. So the default is the
-		// server's own socket.
-		for key, value := range map[string]string{"MYSQL_TCP_PORT": strconv.Itoa(x.Port), "MYSQL_UNIX_PORT": catalog.Socket(s.root, id)} {
+		// server's own socket. Nothing is defaulted when MYSQL_HOST names another machine: the
+		// clients that read it go there, and mysqldump would end up in Flock's server instead.
+		defaults := map[string]string{}
+		switch os.Getenv("MYSQL_HOST") {
+		case "", "localhost", "127.0.0.1", "::1":
+			defaults = map[string]string{"MYSQL_TCP_PORT": strconv.Itoa(x.Port), "MYSQL_UNIX_PORT": catalog.Socket(s.root, id)}
+		}
+		for key, value := range defaults {
 			if value != "" && os.Getenv(key) == "" {
 				env = append(env, key+"="+value)
 			}
