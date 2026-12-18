@@ -300,6 +300,20 @@ func TestFileLockDescriptor(t *testing.T) {
 	if status, _, errs := runFileLockIn(t, "--fd", fc); status != exUsage || !strings.Contains(errs, "missing command") {
 		t.Errorf("--fd without a command: %d, %q; want %d and the reason", status, errs, exUsage)
 	}
+	// `--fd N -c command` is the one form util-linux has for -c before the lock.
+	for _, c := range []struct {
+		args   []string
+		status int
+		what   string
+	}{
+		{[]string{"--fd", fc, "-c", "exit 7"}, 7, "-c"},
+		{[]string{"--fd", fc, "--command", "exit 8"}, 8, "--command"},
+		{[]string{"--fd", fc, "-c", ""}, 0, "an empty command"},
+	} {
+		if status, _, errs := runFileLockIn(t, c.args...); status != c.status {
+			t.Errorf("--fd with %s: %d, %q; want %d", c.what, status, errs, c.status)
+		}
+	}
 }
 
 // A lock that isn't free is waited for as the options say: not at all with -n or -w 0, until -w's
@@ -328,6 +342,17 @@ func TestFileLockWaits(t *testing.T) {
 		t.Errorf("-w 0 waited %v; it waits not at all", took)
 	}
 
+	// A lock let go of once -w's seconds are over isn't taken, and what was to run under it doesn't.
+	late, lateRan := filepath.Join(t.TempDir(), "late"), filepath.Join(t.TempDir(), "ran")
+	start = time.Now()
+	holdLock(t, late, 600*time.Millisecond)
+	if status, _, errs := runFileLockIn(t, "-w", "0.2", late, sh, "-c", "echo ran > '"+lateRan+"'"); status != 1 {
+		t.Errorf("-w 0.2 under a lock let go of 0.6 s in: %d, %q; want the conflict's 1", status, errs)
+	}
+	if _, err := os.Stat(lateRan); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("-w 0.2 under a lock let go of 0.6 s in: the command ran (%v)", err)
+	}
+
 	// A lock that is free before -w's seconds are over is taken then, not given up on.
 	inTime := filepath.Join(t.TempDir(), "in-time")
 	start = time.Now()
@@ -348,6 +373,52 @@ func TestFileLockWaits(t *testing.T) {
 	}
 	if took := time.Since(start); took < 500*time.Millisecond {
 		t.Errorf("the lock was taken after %v, while it was held for 0.6 s", took)
+	}
+}
+
+// A -w wait asks for the lock for the last time just before its seconds are over, and never once they
+// are: a lock let go of in between isn't taken, however late the wait wakes up. The clock is the
+// test's, so that the moment can be placed exactly.
+func TestFileLockDeadline(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		letGo time.Duration // after the wait began, the moment the holder lets go
+		got   bool
+		want  string
+	}{
+		{"let go of a moment before the seconds are over", 199 * time.Millisecond, true, "got"},
+		{"let go of the moment they are over", 200 * time.Millisecond, false, "not got"},
+		{"let go of well after they are over", 260 * time.Millisecond, false, "not got"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "lock")
+			holder, waiter := openLockFile(t, path, os.O_CREATE), openLockFile(t, path, 0)
+			held := int(holder.Fd())
+			if err := syscall.Flock(held, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { syscall.Flock(held, syscall.LOCK_UN) })
+
+			start := time.Unix(0, 0)
+			now, letGo := start, false
+			oldNow, oldSleep := fileLockNow, fileLockSleep
+			t.Cleanup(func() { fileLockNow, fileLockSleep = oldNow, oldSleep })
+			fileLockNow = func() time.Time { return now }
+			fileLockSleep = func(d time.Duration) {
+				now = now.Add(d)
+				if !letGo && !now.Before(start.Add(c.letGo)) {
+					letGo = true
+					if err := syscall.Flock(held, syscall.LOCK_UN); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+
+			err := fileLockBefore(int(waiter.Fd()), syscall.LOCK_EX, 200*time.Millisecond)
+			if got := err == nil; got != c.got {
+				t.Errorf("%s: the lock %s, %v; want it %s", c.what, map[bool]string{true: "was got", false: "wasn't got"}[got], err, c.want)
+			}
+		})
 	}
 }
 

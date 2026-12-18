@@ -240,10 +240,14 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 	)
 	switch {
 	case len(operands) == 0:
-		if o.fd < 0 {
+		switch {
+		case o.viaShell && o.fd >= 0:
+			// `--fd N -c command`: the one form util-linux has for -c before the lock.
+		case o.fd < 0:
 			return usage(errors.New("missing file descriptor, file or directory"))
+		default:
+			return usage(errors.New("missing command"))
 		}
-		return usage(errors.New("missing command"))
 	case o.fd >= 0:
 		// --fd names the descriptor; the operands are the command.
 		argv = operands
@@ -420,16 +424,28 @@ func fileLockWithoutInterrupts(fd, op int) error {
 const (
 	fileLockPoll  = 50 * time.Millisecond // how often a -w wait asks for the lock
 	fileLockPolls = 8                     // and how many times at least within its seconds
+	fileLockLead  = 2 * time.Millisecond  // how long before its seconds are over it asks for the last time
 )
 
-// fileLockBefore locks fd by the latest after d: the lock's own error when it is got in time, and
-// errFileLockTimedOut when it isn't. It asks without blocking, again and again, rather than leave a
-// call waiting in the kernel once d is over: on macOS, closing a descriptor that another thread is
-// still blocked in flock(2) on waits for that to end, which is the very wait -w was told to give up on.
+// fileLockBefore locks fd within d, and only within d: the lock's own error when it is got, and
+// errFileLockTimedOut when it isn't. It asks without blocking, again and again, rather than leave a call
+// waiting in the kernel once d is over: on macOS, closing a descriptor that another thread is still
+// blocked in flock(2) on waits for that to end, which is the very wait -w was told to give up on. No
+// ask starts once d is over, so a lock let go of after that isn't taken; the last ask is made just
+// before, so that one let go of before it still is.
+// fileLockNow and fileLockSleep are the clock a -w wait goes by. Tests move them.
+var (
+	fileLockNow   = time.Now
+	fileLockSleep = time.Sleep
+)
+
 func fileLockBefore(fd, op int, d time.Duration) error {
 	every := min(fileLockPoll, max(d/fileLockPolls, time.Millisecond))
-	deadline := time.Now().Add(d)
+	deadline := fileLockNow().Add(d)
 	for {
+		if !fileLockNow().Before(deadline) {
+			return errFileLockTimedOut
+		}
 		err := syscall.Flock(fd, op|syscall.LOCK_NB)
 		if err == nil {
 			return nil
@@ -437,11 +453,9 @@ func fileLockBefore(fd, op int, d time.Duration) error {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			return err
 		}
-		if remaining := time.Until(deadline); remaining > 0 {
-			time.Sleep(min(every, remaining))
-			continue
+		if remaining := deadline.Sub(fileLockNow()); remaining > 0 {
+			fileLockSleep(min(every, max(remaining-fileLockLead, 200*time.Microsecond)))
 		}
-		return errFileLockTimedOut
 	}
 }
 
