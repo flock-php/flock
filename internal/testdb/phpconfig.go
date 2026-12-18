@@ -2,6 +2,7 @@ package testdb
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -74,7 +75,18 @@ func arrayEntry(code string, from int, key string) string {
 	return ""
 }
 
-// readsEnv reports whether code calls env() for key, in any spacing PHP takes.
-func readsEnv(code, key string) bool {
-	return regexp.MustCompile(`\benv\s*\(\s*['"]` + regexp.QuoteMeta(key) + `['"]\s*[,)]`).MatchString(code)
+// envCall is a call of env() in any spacing PHP takes; its first group is the variable.
+var envCall = regexp.MustCompile(`\benv\s*\(\s*['"]([A-Za-z0-9_.]+)['"]\s*[,)]`)
+
+// envKeys are the variables among keys that code reads with env(), in the order the calls
+// appear: an outer call before the one in its default (env('A', env('B'))), which is the order
+// Laravel tries them in.
+func envKeys(code string, keys []string) []string {
+	var found []string
+	for _, m := range envCall.FindAllStringSubmatch(code, -1) {
+		if slices.Contains(keys, m[1]) && !slices.Contains(found, m[1]) {
+			found = append(found, m[1])
+		}
+	}
+	return found
 }

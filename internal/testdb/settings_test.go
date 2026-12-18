@@ -304,6 +304,7 @@ return [
     'default' => env('DB_CONNECTION', 'sqlite'),
     'connections' => [
         'mysql' => ['driver' => 'mysql', 'url' => env('DB_URL')],
+        'mariadb' => ['driver' => 'mariadb', 'url' => env('DATABASE_URL', env('DB_URL'))],
         'pgsql' => array(
             'driver' => 'pgsql',
             /* 'url' => env('DB_URL'), */
@@ -320,7 +321,8 @@ return [
 	for connection, want := range map[string][]string{
 		"pgsql":   {"DATABASE_URL"},
 		"mysql":   {"DB_URL"},
-		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside
+		"mariadb": {"DATABASE_URL", "DB_URL"}, // the outer call first, as Laravel tries them
+		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside, in order
 	} {
 		if got := urlKeys(dir, connection); !slices.Equal(got, want) {
 			t.Errorf("urlKeys(%s) = %v, want %v", connection, got, want)
