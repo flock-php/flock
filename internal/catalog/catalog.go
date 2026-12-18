@@ -566,13 +566,15 @@ func (m *Manager) Start(id, line string, port int) error {
 		port = current.Port
 	} else {
 		if port == 0 {
-			port = SuggestPort(cfg, id, k.DefaultPort)
+			if port, err = suggestLinePort(cfg, m.kinds, k, id); err != nil {
+				return err
+			}
 		}
 		if err := CheckFree(m.root, port); err != nil {
 			return err
 		}
 	}
-	if err := CheckPort(cfg, id, port); err != nil {
+	if err := checkLinePort(cfg, m.kinds, k, id, port); err != nil {
 		return err
 	}
 
@@ -754,7 +756,7 @@ func (m *Manager) install(ctx context.Context, k *Kind, offer binaries.Version, 
 
 	if activate {
 		err = m.mutate(func(cfg *config.Config) error {
-			if err := CheckPort(cfg, k.ID, port); err != nil {
+			if err := checkLinePort(cfg, m.kinds, k, k.ID, port); err != nil {
 				return err
 			}
 			// The lines enabled next to it keep running. A reinstall removed the entry above, so
@@ -1048,9 +1050,11 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 			return nil // already the active line
 		}
 		if port == 0 {
-			port = suggestLinePort(cfg, k, id+"-"+line)
+			if port, err = suggestLinePort(cfg, m.kinds, k, id+"-"+line); err != nil {
+				return err
+			}
 		}
-		if err := checkLinePort(cfg, k, id+"-"+line, port); err != nil {
+		if err := checkLinePort(cfg, m.kinds, k, id+"-"+line, port); err != nil {
 			return err
 		}
 		build := buildOf(m.root, k.ID, version, cfg)
@@ -1060,29 +1064,37 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 	})
 }
 
-// checkLinePort is CheckPort for lineID, a line of k, which also checks the other ports the line
-// listens on (AlsoPorts) against every Flock service, including the other ports of k's lines.
-func checkLinePort(cfg *config.Config, k *Kind, lineID string, port int) error {
-	if err := CheckPort(cfg, lineID, port); err != nil || k.AlsoPorts == nil {
+// checkLinePort is CheckPort for lineID, k itself or a line of k, which also checks the ports the
+// services of kinds listen on besides their own (AlsoPorts), and the other ports lineID listens on
+// against every Flock service.
+func checkLinePort(cfg *config.Config, kinds []*Kind, k *Kind, lineID string, port int) error {
+	if err := CheckPort(cfg, lineID, port); err != nil {
 		return err
 	}
 	used := cfg.UsedPorts(lineID)
-	if x, ok := cfg.Services.Extra(k.ID); ok {
-		if x.Version != "" && k.ID != lineID {
-			for _, q := range k.AlsoPorts(x.Port) {
-				used[q] = k.ID
+	for _, o := range kinds {
+		x, ok := cfg.Services.Extras[o.ID]
+		if !ok || o.AlsoPorts == nil {
+			continue
+		}
+		if x.Version != "" && o.ID != lineID {
+			for _, q := range o.AlsoPorts(x.Port) {
+				used[q] = o.ID
 			}
 		}
 		for l, lr := range x.Lines {
-			if k.ID+"-"+l != lineID {
-				for _, q := range k.AlsoPorts(lr.Port) {
-					used[q] = k.ID + "-" + l
+			if o.ID+"-"+l != lineID {
+				for _, q := range o.AlsoPorts(lr.Port) {
+					used[q] = o.ID + "-" + l
 				}
 			}
 		}
 	}
 	if other, taken := used[port]; taken {
 		return fmt.Errorf("%w: port %d is used by Flock's %s service", ErrInvalid, port, other)
+	}
+	if k.AlsoPorts == nil {
+		return nil
 	}
 	for _, q := range k.AlsoPorts(port) {
 		if q < 1024 || q > 65535 {
@@ -1095,24 +1107,24 @@ func checkLinePort(cfg *config.Config, k *Kind, lineID string, port int) error {
 	return nil
 }
 
-// suggestLinePort is SuggestPort for lineID, a line of k, checking the ports in AlsoPorts too.
-func suggestLinePort(cfg *config.Config, k *Kind, lineID string) int {
-	if k.AlsoPorts == nil {
-		return SuggestPort(cfg, lineID, k.DefaultPort)
-	}
+// suggestLinePort is SuggestPort for lineID, k itself or a line of k, checking like checkLinePort
+// and the ports in AlsoPorts too. It fails when none of the ports it tries is free.
+func suggestLinePort(cfg *config.Config, kinds []*Kind, k *Kind, lineID string) (int, error) {
 	for p := k.DefaultPort; p < k.DefaultPort+100 && p <= 65535; p++ {
-		if checkLinePort(cfg, k, lineID, p) != nil || !ports.Free("127.0.0.1", p) {
+		if checkLinePort(cfg, kinds, k, lineID, p) != nil || !ports.Free("127.0.0.1", p) {
 			continue
 		}
 		free := true
-		for _, q := range k.AlsoPorts(p) {
-			free = free && ports.Free("127.0.0.1", q)
+		if k.AlsoPorts != nil {
+			for _, q := range k.AlsoPorts(p) {
+				free = free && ports.Free("127.0.0.1", q)
+			}
 		}
 		if free {
-			return p
+			return p, nil
 		}
 	}
-	return k.DefaultPort
+	return 0, fmt.Errorf("%w: no free port for %s near %d", ErrInvalid, k.Name, k.DefaultPort)
 }
 
 // DisableLine stops a running non-active line. Its install and data stay.

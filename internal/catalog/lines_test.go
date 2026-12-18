@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -286,5 +287,69 @@ func TestEnableLineChecksTypesensePeeringPort(t *testing.T) {
 	x, _ := cfg.Services.Extra("typesense")
 	if p := x.Lines["29"].Port; p-1 == base || p == base || p == base-1 {
 		t.Fatalf("suggested port %d collides with the active major on %d", p, base)
+	}
+}
+
+func TestEnableLineChecksOtherServicesExtraPorts(t *testing.T) {
+	kinds := map[string]*Kind{}
+	for _, k := range Kinds("darwin") {
+		if k.ID == "typesense" || k.ID == "rustfs" {
+			kinds[k.ID] = k
+		}
+	}
+	m, _, root := newTestManager(t, kinds["typesense"], kinds["rustfs"])
+	for _, v := range []string{"30.0", "29.0"} {
+		if err := os.MkdirAll(Dir(root, "typesense", v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// RustFS serves its console on base+1.
+	base := freePort(t)
+	cfg := config.Default()
+	cfg.Services.SetExtra("rustfs", config.Extra{Version: "1.0.0", Port: base})
+	cfg.Services.SetExtra("typesense", config.Extra{Version: "30.0", Port: freePort(t)})
+	if err := cfg.Save(root); err != nil {
+		t.Fatal(err)
+	}
+
+	// A Typesense line on base+2 would peer on base+1.
+	if err := m.EnableLine("typesense", "29", base+2); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("peering on the RustFS console port: %v", err)
+	}
+	// One on base+1 would serve its API there.
+	if err := m.EnableLine("typesense", "29", base+1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("API on the RustFS console port: %v", err)
+	}
+}
+
+func TestEnableLineFailsWithoutAFreePort(t *testing.T) {
+	k := testKind()
+	m, _, root := newTestManager(t, k)
+	for _, v := range []string{"9.7.2", "8.4.11"} {
+		if err := os.MkdirAll(Dir(root, "mysql", v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The only port it would try is held by something else.
+	ln, err := net.Listen("tcp", "127.0.0.1:65535")
+	if err != nil {
+		t.Skipf("port 65535: %v", err)
+	}
+	defer ln.Close()
+	k.DefaultPort = 65535
+	cfg := config.Default()
+	cfg.Services.SetExtra("mysql", config.Extra{Version: "9.7.2", Port: freePort(t)})
+	if err := cfg.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.EnableLine("mysql", "8.4", 0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("enable without a free port: %v", err)
+	}
+	cfg, err = config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, _ := cfg.Services.Extra("mysql"); len(x.Lines) != 0 {
+		t.Fatalf("line stored: %+v", x.Lines)
 	}
 }
