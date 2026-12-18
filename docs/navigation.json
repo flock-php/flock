@@ -41,6 +41,7 @@
       { "slug": "dumps", "title": "Dumps" },
       { "slug": "xdebug", "title": "Xdebug" },
       { "slug": "logs", "title": "Logs" },
+      { "slug": "tests", "title": "Running tests" },
       { "slug": "ai", "title": "AI agents" }
     ]
   },

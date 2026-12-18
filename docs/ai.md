@@ -39,7 +39,7 @@ On Windows the command is `C:\Users\you\AppData\Roaming\Flock\bin\flock.exe`, an
 
 ## What the agent can do
 
-When it connects, the agent learns which site it's working on, its URL and its PHP and Node.js versions. It also learns that Flock always serves the site, so it shouldn't run `php artisan serve`, and that `php`, `composer` and `npm` already use the project's versions.
+When it connects, the agent learns which site it's working on, its URL and its PHP and Node.js versions. It also learns that Flock always serves the site, so it shouldn't run `php artisan serve`, that `php`, `composer` and `npm` already use the project's versions, and that it should run the tests with [`flock test`](tests.md), on a database of their own when they use a PostgreSQL, MySQL or MariaDB server of Flock's.
 
 These tools only read, so most clients run them without asking:
 
@@ -92,7 +92,7 @@ The agent reads the same things you see in Flock: your sites' logs, captured dum
 
 Flock works alongside [Laravel Boost](https://boost.laravel.com): you install Flock's MCP server once for all your projects, and Boost's per project.
 
-Boost also writes guidelines for the agents into `CLAUDE.md`, `AGENTS.md` and the other agent files. In a project that uses Boost, you can add Flock's guideline to them. It tells agents that Flock serves the app and picks its PHP version.
+Boost also writes guidelines for the agents into `CLAUDE.md`, `AGENTS.md` and the other agent files. In a project that uses Boost, you can add Flock's guideline to them. It tells agents that Flock serves the app, picks its PHP version and runs the tests with `flock test`.
 
 :::app
 In **Settings → Sites**, projects that use Boost show **Add Flock to its guidelines…** under their name, or **Update it…** when the guideline is outdated.
