@@ -2,8 +2,6 @@ package worktree
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"flock/internal/dbserver"
 	"flock/internal/fsutil"
 )
 
@@ -38,30 +37,17 @@ type Server interface {
 	Create(ctx context.Context, name string) error
 	// Copy makes database to as a copy of from; ErrExists when to exists.
 	Copy(ctx context.Context, from, to string, log io.Writer) error
-	// Drop drops the database, closing its connections.
+	// Drop drops the database.
 	Drop(ctx context.Context, name string) error
 }
 
 // ErrExists is a database that exists already: Flock didn't make it, so it is never used or dropped.
-var ErrExists = errors.New("exists already")
+var ErrExists = dbserver.ErrExists
 
 // DatabaseName is the name of a worktree's own database: <site's database>_<slug>, in the
 // characters every engine takes unquoted, and short enough for PostgreSQL's 63 (MySQL: 64).
 func DatabaseName(parent, slug string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(parent + "_" + slug) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('_')
-		}
-	}
-	name := b.String()
-	if len(name) > 63 {
-		sum := sha1.Sum([]byte(slug))
-		name = name[:56] + "_" + hex.EncodeToString(sum[:])[:6]
-	}
-	return name
+	return dbserver.Identifier(parent+"_"+slug, 63, slug)
 }
 
 // dbEnv is how the worktree reaches its database: its .env, and the site's values to start from.
@@ -88,19 +74,14 @@ func (j Job) readDBEnv() (*dbEnv, error) {
 	d := &dbEnv{env: env, path: path, connection: env.Get("DB_CONNECTION"), parentDB: site.Get("DB_DATABASE"), host: site.Get("DB_HOST")}
 	d.port, _ = strconv.Atoi(site.Get("DB_PORT"))
 	if d.port == 0 {
-		d.port = map[string]int{"pgsql": 5432, "mysql": 3306, "mariadb": 3306}[d.connection]
+		d.port = dbserver.DefaultPort(d.connection)
 	}
 	return d, nil
 }
 
 // server is the Flock server the .env names, nil when Flock doesn't run it (Docker, a remote host).
 func (j Job) server(d *dbEnv, engine string) Server {
-	switch d.host {
-	case "", "127.0.0.1", "localhost", "::1":
-	default:
-		return nil
-	}
-	if j.Servers == nil {
+	if !dbserver.IsLocal(d.host) || j.Servers == nil {
 		return nil
 	}
 	return j.Servers(engine, d.port)

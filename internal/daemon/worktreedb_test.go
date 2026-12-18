@@ -8,14 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"flock/internal/dbserver"
 	"flock/internal/postgres"
 	"flock/internal/supervisor"
-	"flock/internal/worktree"
 )
 
 // TestPostgresWorktreeDatabases runs against installed binaries:
@@ -62,7 +63,7 @@ func TestPostgresWorktreeDatabases(t *testing.T) {
 	}
 	psql("acme", "CREATE TABLE users (name text); INSERT INTO users VALUES ('ada')")
 
-	s := pgServer{bin: bin, port: port}
+	s := dbserver.Postgres{Bin: bin, Port: port}
 	var log bytes.Buffer
 	if err := s.Copy(ctx, "acme", "acme_feature", &log); err != nil {
 		t.Fatalf("%v\n%s", err, log.String())
@@ -70,7 +71,7 @@ func TestPostgresWorktreeDatabases(t *testing.T) {
 	if got := psql("acme_feature", "SELECT name FROM users"); got != "ada" {
 		t.Errorf("the copy has %q", got)
 	}
-	if err := s.Copy(ctx, "acme", "acme_feature", &log); !errors.Is(err, worktree.ErrExists) {
+	if err := s.Copy(ctx, "acme", "acme_feature", &log); !errors.Is(err, dbserver.ErrExists) {
 		t.Errorf("copying onto a database that exists: %v", err)
 	}
 	if err := s.Drop(ctx, "acme_feature"); err != nil {
@@ -93,7 +94,14 @@ func TestPostgresWorktreeDatabases(t *testing.T) {
 	if !strings.Contains(log.String(), "dumped and restored") || psql("acme_busy", "SELECT name FROM users") != "ada" {
 		t.Errorf("no dump and restore:\n%s", log.String())
 	}
-	if err := s.Create(ctx, "acme_busy"); !errors.Is(err, worktree.ErrExists) {
+	if err := s.Create(ctx, "acme_busy"); !errors.Is(err, dbserver.ErrExists) {
 		t.Errorf("creating a database that exists: %v", err)
 	}
+}
+
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
