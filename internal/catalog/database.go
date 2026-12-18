@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"flock/internal/paths"
 )
 
 // validDatabase keeps database names to what needs no quoting rules beyond backticks.
@@ -64,4 +66,13 @@ func Tool(root, id, version, tool string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s isn't part of the installed %s %s", names[0], id, version)
+}
+
+// Socket is the Unix socket of MySQL's or MariaDB's (id) server: what their clients connect to
+// when they are given no host (through MYSQL_UNIX_PORT). "" on Windows, which has no Unix sockets.
+func Socket(root, id string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return filepath.Join(paths.Run(root), sqlServers[id]+".sock")
 }

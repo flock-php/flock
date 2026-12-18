@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -199,10 +201,101 @@ func TestRedisCLIUsesTheConfiguredPort(t *testing.T) {
 	}
 }
 
+func TestMySQLClientsUseTheInstalledServer(t *testing.T) {
+	root := t.TempDir()
+	touchAll := func(files ...string) {
+		for _, f := range files {
+			if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f, nil, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A client program of MySQL or MariaDB (id), as a package without the mysql* names has it:
+	// MariaDB's Windows zip has only mariadb and mariadb-dump (macOS links mysql and mysqldump
+	// to them too).
+	bin := func(id, version, name string) string {
+		return filepath.Join(catalog.Dir(root, id, version), "bin", exeName(name))
+	}
+	// envIs reports whether env is exactly want.
+	envIs := func(env []string, want ...string) bool {
+		return slices.Equal(slices.Sorted(slices.Values(env)), slices.Sorted(slices.Values(want)))
+	}
+	// defaults are the variables that point a client at the server on port, whose socket is named
+	// socket ("": none, as on Windows).
+	defaults := func(port int, socket string) []string {
+		want := []string{"MYSQL_TCP_PORT=" + strconv.Itoa(port)}
+		if socket != "" {
+			want = append(want, "MYSQL_UNIX_PORT="+filepath.Join(root, "run", socket))
+		}
+		return want
+	}
+	// noSocket: Windows has no Unix sockets.
+	noSocket := runtime.GOOS == "windows"
+
+	cfg := withDefaults()
+	s := &state{root: root, cfg: cfg}
+	t.Setenv("MYSQL_TCP_PORT", "")
+	t.Setenv("MYSQL_UNIX_PORT", "")
+	for _, tool := range []string{"mysql", "mysqldump"} {
+		if _, _, _, err := resolveTool(s, "/x", tool, nil); !errors.Is(err, errMySQLMissing) {
+			t.Fatalf("nothing installed: %s: %v", tool, err)
+		}
+	}
+
+	// MariaDB only: its own clients, its port and its socket.
+	touchAll(bin("mariadb", "12.3.4", "mariadb"), bin("mariadb", "12.3.4", "mariadb-dump"))
+	cfg.Services.SetExtra("mariadb", config.Extra{Version: "12.3.4", Port: 3307})
+	socket := "mariadbd.sock"
+	if noSocket {
+		socket = ""
+	}
+	for tool, client := range map[string]string{"mysql": "mariadb", "mysqldump": "mariadb-dump"} {
+		path, argv, env, err := resolveTool(s, "/x", tool, []string{"-uroot"})
+		if err != nil || path != bin("mariadb", "12.3.4", client) || strings.Join(argv, " ") != bin("mariadb", "12.3.4", client)+" -uroot" {
+			t.Fatalf("%s: got %s %v %v", tool, path, argv, err)
+		}
+		if want := defaults(3307, socket); !envIs(env, want...) {
+			t.Fatalf("%s: env is %v, want %v", tool, env, want)
+		}
+	}
+
+	// With MySQL installed too, both are MySQL's and default to its port and socket.
+	touchAll(bin("mysql", "9.7.4", "mysql"), bin("mysql", "9.7.4", "mysqldump"))
+	cfg.Services.SetExtra("mysql", config.Extra{Version: "9.7.4", Port: 3306})
+	socket = "mysqld.sock"
+	if noSocket {
+		socket = ""
+	}
+	for _, tool := range []string{"mysql", "mysqldump"} {
+		path, _, env, err := resolveTool(s, "/x", tool, nil)
+		if err != nil || path != bin("mysql", "9.7.4", tool) {
+			t.Fatalf("%s: got %s %v", tool, path, err)
+		}
+		if want := defaults(3306, socket); !envIs(env, want...) {
+			t.Fatalf("%s: env is %v, want %v", tool, env, want)
+		}
+	}
+
+	// A variable the user set still wins: then only the socket is defaulted.
+	t.Setenv("MYSQL_TCP_PORT", "3308")
+	_, _, env, _ := resolveTool(s, "/x", "mysql", nil)
+	want := []string{}
+	if socket != "" {
+		want = append(want, "MYSQL_UNIX_PORT="+filepath.Join(root, "run", socket))
+	}
+	if !envIs(env, want...) {
+		t.Fatalf("the user's MYSQL_TCP_PORT must win: env is %v, want %v", env, want)
+	}
+}
+
 func TestShimToolRecognisesShimNames(t *testing.T) {
 	for argv0, want := range map[string]string{
-		`C:\Users\me\AppData\Roaming\Flock\bin\php.exe`: "php",
-		`C:\Users\me\AppData\Roaming\Flock\bin\PHP.EXE`: "php",
+		`C:\Users\me\AppData\Roaming\Flock\bin\php.exe`:       "php",
+		`C:\Users\me\AppData\Roaming\Flock\bin\PHP.EXE`:       "php",
+		`C:\Users\me\AppData\Roaming\Flock\bin\mysqldump.exe`: "mysqldump",
 		"composer":             "composer",
 		"/usr/local/bin/flock": "",
 		`C:\x\flock.exe`:       "",

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -33,6 +34,39 @@ func TestWriteShimsLinksAliases(t *testing.T) {
 	}
 	if want, _ := filepath.EvalSymlinks(bin); got != want {
 		t.Fatalf("flk → %s, want %s", got, want)
+	}
+}
+
+// Every tool, the database clients included, gets a shim that runs `flock exec` under its name.
+func TestWriteShimsCreatesEveryTool(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin", "flock")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeShims(root, bin); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		script, err := os.ReadFile(filepath.Join(root, "bin", tool))
+		if err != nil {
+			t.Errorf("%s has no shim: %v", tool, err)
+			continue
+		}
+		if want := "#!/bin/sh\nexec \"" + bin + "\" exec " + tool + " \"$@\"\n"; string(script) != want {
+			t.Errorf("%s's shim is %q, want %q", tool, script, want)
+		}
+	}
+
+	// The loop follows the list, so it wouldn't notice a name dropped from it: name what people
+	// type to reach their MySQL or MariaDB.
+	for _, tool := range []string{"mysql", "mysqldump"} {
+		if !slices.Contains(tools, tool) {
+			t.Errorf("%s is not put on PATH", tool)
+		}
 	}
 }
 

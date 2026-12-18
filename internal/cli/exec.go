@@ -25,7 +25,7 @@ import (
 )
 
 // tools are the commands Flock puts on PATH as shims.
-var tools = slices.Concat([]string{"php", "composer", "node", "npm", "npx", "redis-cli", "valkey-cli", rust.CLITool}, rust.Tools, golang.Tools, postgres.ClientTools)
+var tools = slices.Concat([]string{"php", "composer", "node", "npm", "npx", "redis-cli", "valkey-cli", "mysql", "mysqldump", rust.CLITool}, rust.Tools, golang.Tools, postgres.ClientTools)
 
 // cliAliases are other names for the flock command, installed next to it. On Linux `flk` is also
 // the one that never hands a call to util-linux's flock (see PassThrough).
@@ -194,6 +194,40 @@ func resolveTool(s *state, cwd, tool string, args []string) (path string, argv, 
 			args = append([]string{"-p", strconv.Itoa(port)}, args...)
 		}
 		return path, append([]string{path}, args...), nil, nil
+
+	case "mysql", "mysqldump":
+		// mysql and mysqldump are MySQL's when it is installed, else MariaDB's (mariadb and
+		// mariadb-dump on some platforms). Both servers can be installed, on their own ports.
+		kind := "client"
+		if tool == "mysqldump" {
+			kind = "dump"
+		}
+		var id string
+		var x config.Extra
+		for _, server := range []string{"mysql", "mariadb"} {
+			var ok bool
+			if x, ok = s.cfg.Services.Extra(server); !ok {
+				continue
+			}
+			if path, err = catalog.Tool(s.root, server, x.Version, kind); err == nil {
+				id = server
+				break
+			}
+		}
+		if path == "" {
+			return "", nil, nil, errMySQLMissing
+		}
+
+		// Default to Flock's server; explicit flags, option files and MYSQL_* variables still win.
+		// Given no host, the clients connect through the default socket, not to 127.0.0.1:port,
+		// and MYSQL_HOST is not enough: MySQL's mysqldump ignores it. So the default is the
+		// server's own socket.
+		for key, value := range map[string]string{"MYSQL_TCP_PORT": strconv.Itoa(x.Port), "MYSQL_UNIX_PORT": catalog.Socket(s.root, id)} {
+			if value != "" && os.Getenv(key) == "" {
+				env = append(env, key+"="+value)
+			}
+		}
+		return path, append([]string{path}, args...), env, nil
 	}
 
 	if tool == rust.CLITool || slices.Contains(rust.Tools, tool) {

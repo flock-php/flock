@@ -115,6 +115,8 @@ DB_USERNAME=root
 DB_PASSWORD=
 ```
 
+`mysql` and `mysqldump` are on your PATH: MySQL's when MySQL is installed, else MariaDB's. Given no host, they connect to that server, so `mysql -uroot` opens Flock's MySQL. A host you give, your own `MYSQL_UNIX_PORT` or `MYSQL_TCP_PORT`, or an option file still wins. When neither is installed, running one offers to install MySQL and start it.
+
 ### MongoDB
 
 Uses the [mongodb/laravel-mongodb](https://github.com/mongodb/laravel-mongodb) package and PHP's `mongodb` extension.
