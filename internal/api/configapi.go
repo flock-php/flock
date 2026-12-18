@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -273,7 +272,18 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					return invalid("%s", err)
 				}
 			} else {
-				site.Name = config.SiteName(cmp.Or(body.Name, filepath.Base(body.Path)))
+				name := body.Name
+				fromFolder := name == ""
+				if fromFolder {
+					name = filepath.Base(body.Path)
+				}
+				if !config.ValidSiteName(config.SiteName(name)) {
+					if fromFolder {
+						return invalid("%q can't be made into a site name — pass one: `flock link <name>`", name)
+					}
+					return invalid("%q can't be a site name: a site name is 1-63 characters of a-z, 0-9 and inner hyphens", name)
+				}
+				site.Name = config.SiteName(name)
 				// Linked again, the site keeps its domain, as with `flock link`.
 				if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked && existing.Path == site.Path {
 					site.Domain = existing.Domain
