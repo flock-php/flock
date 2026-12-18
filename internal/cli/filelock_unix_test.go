@@ -4,8 +4,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -509,6 +511,7 @@ func TestFileLockCommand(t *testing.T) {
 		{[]string{"-n"}, exUsage, "missing file descriptor, file or directory"},
 		{[]string{lock}, exUsage, lock + " is neither a file descriptor number nor a lock given with a command"},
 		{[]string{"-c", "true", lock, "sh"}, exUsage, "-c requires exactly one command argument"},
+		{[]string{"-c", "true", lock}, exUsage, "-c requires exactly one command argument"},
 		{[]string{"--fd", "5"}, exUsage, "missing command"},
 		{[]string{lock, "-c", sh, "-c"}, exUsage, "-c requires exactly one command argument"},
 		{[]string{"-o", "-F", lock, sh}, exUsage, "the --no-fork and --close options are incompatible"},
@@ -593,15 +596,50 @@ func TestFileLockFluttersLauncher(t *testing.T) {
 		t.Errorf("nobody holds the lock: status %d, %q, %q; want 0, %q and nothing on stderr", status, out, errs, "locked after 0\n")
 	}
 
-	start := time.Now()
-	holdLock(t, script, 700*time.Millisecond)
-	out, errs, status := runSh(t, script, lock)
-	if status != 0 || !strings.Contains(errs, "Waiting for another flutter command to release the startup lock...") ||
-		!strings.HasPrefix(out, "locked after ") || out == "locked after 0\n" {
-		t.Errorf("another command holds the lock: status %d, %q, %q; want 0, a wait and then the lock", status, out, errs)
+	// Another flutter command holds the lock until the launcher says it is waiting for it, and lets go
+	// then: the launcher takes it the moment it is free, as it means to. Held until the launcher is seen
+	// waiting rather than for a time, so that a slow moment on the machine running the test is nothing.
+	holder := openLockFile(t, script, 0)
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
 	}
-	if took := time.Since(start); took < 500*time.Millisecond {
-		t.Errorf("the lock was taken after %v, while it was held for 0.7 s", took)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	launcher := exec.CommandContext(ctx, "sh", script, lock)
+	var out bytes.Buffer
+	launcher.Stdout = &out
+	stderr, err := launcher.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan bool, 1)
+	go func() { waiting <- says(stderr, "Waiting for another flutter command to release the startup lock") }()
+	sawWaiting := <-waiting
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	err = launcher.Wait()
+	if err != nil || !sawWaiting || !strings.HasPrefix(out.String(), "locked after ") || out.String() == "locked after 0\n" {
+		t.Errorf("another command holds the lock: %v, the launcher seen waiting %v, %q; want the wait and then the lock", err, sawWaiting, out.String())
+	}
+}
+
+// says reports whether what r carries says text before it ends; it reads r up to there.
+func says(r io.Reader, text string) bool {
+	var seen bytes.Buffer
+	buf := make([]byte, 512)
+	for {
+		n, err := r.Read(buf)
+		seen.Write(buf[:n])
+		if bytes.Contains(seen.Bytes(), []byte(text)) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
 	}
 }
 

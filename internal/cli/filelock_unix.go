@@ -247,6 +247,10 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 	case o.fd >= 0:
 		// --fd names the descriptor; the operands are the command.
 		argv = operands
+	case o.viaShell:
+		// `-c` before the lock is for `--fd N -c command` alone, as in util-linux, which refuses it with
+		// anything else after the command, a lock file included.
+		return usage(errors.New("-c requires exactly one command argument"))
 	case len(operands) == 1:
 		// `flock 9` locks a descriptor the caller opened: the lock then lasts as long as the caller keeps
 		// it open. A name alone is neither that nor a lock Flock is told what to hold for.
@@ -255,8 +259,6 @@ func runFileLock(args []string, stdout, stderr io.Writer) int {
 			return usage(fmt.Errorf("%s is neither a file descriptor number nor a lock given with a command", operands[0]))
 		}
 		fd = n
-	case o.viaShell:
-		return usage(errors.New("-c requires exactly one command argument"))
 	default:
 		name, argv = operands[0], operands[1:]
 		if argv[0] == "-c" || argv[0] == "--command" {
