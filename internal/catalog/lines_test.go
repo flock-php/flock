@@ -203,3 +203,45 @@ func TestEnabledSQLLineHasItsOwnSocket(t *testing.T) {
 		t.Fatalf("checked %d kinds", checked)
 	}
 }
+
+func TestInstallWaitsForEnableAndDisable(t *testing.T) {
+	m, srv, _ := newTestManager(t, testKind())
+	srv.Publish("mysql", "9.7.2", 1, mysqlPackage(t, "9.7.2"), nil)
+	srv.Publish("mysql", "8.4.11", 1, mysqlPackage(t, "8.4.11"), nil)
+	if err := m.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	for _, line := range []string{"9.7", "8.4"} {
+		if err := m.Start("mysql", line, map[string]int{"9.7": port}[line]); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+	}
+	// An update asked for while the configuration changes must wait for it.
+	mutate := m.mutate
+	var during error
+	m.mutate = func(f func(*config.Config) error) error {
+		during = m.Start("mysql", "8.4", 0)
+		return mutate(f)
+	}
+	if err := m.EnableLine("mysql", "8.4", freePort(t)); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(during, ErrBusy) {
+		t.Fatalf("install during enable: %v", during)
+	}
+	during = nil
+	if err := m.DisableLine("mysql", "8.4"); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(during, ErrBusy) {
+		t.Fatalf("install during disable: %v", during)
+	}
+	m.Wait()
+	m.mutate = mutate
+	if err := m.Start("mysql", "8.4", 0); err != nil {
+		t.Fatalf("install after: %v", err)
+	}
+	m.Wait()
+}

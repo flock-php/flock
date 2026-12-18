@@ -203,8 +203,11 @@ type Manager struct {
 
 	mu   sync.Mutex
 	jobs map[string]*job
-	base context.Context
-	wg   sync.WaitGroup
+	// reserved holds the services whose lines are being enabled or disabled: no install starts
+	// meanwhile, as it would write back the lines it read before.
+	reserved map[string]bool
+	base     context.Context
+	wg       sync.WaitGroup
 }
 
 type job struct {
@@ -572,7 +575,7 @@ func (m *Manager) Start(id, line string, port int) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if j := m.jobs[id]; j != nil && j.State == "running" {
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
 		return fmt.Errorf("%w for %s", ErrBusy, k.Name)
 	}
 	action := "install"
@@ -843,10 +846,32 @@ func (m *Manager) idle(id string) (*Kind, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if j := m.jobs[id]; j != nil && j.State == "running" {
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
 		return nil, fmt.Errorf("%w for %s", ErrBusy, k.Name)
 	}
 	return k, nil
+}
+
+// reserve is idle, and keeps installs of id from starting until release is called.
+func (m *Manager) reserve(id string) (k *Kind, release func(), err error) {
+	k, err = m.Kind(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if j := m.jobs[id]; (j != nil && j.State == "running") || m.reserved[id] {
+		return nil, nil, fmt.Errorf("%w for %s", ErrBusy, k.Name)
+	}
+	if m.reserved == nil {
+		m.reserved = map[string]bool{}
+	}
+	m.reserved[id] = true
+	return k, func() {
+		m.mu.Lock()
+		delete(m.reserved, id)
+		m.mu.Unlock()
+	}, nil
 }
 
 // Activate makes an installed line the one that runs, on the service's port, and switches the
@@ -1002,10 +1027,11 @@ func LineSpec(root string, k *Kind, lr config.LineRun) (supervisor.Spec, error) 
 // starts it on the next config reload. This is the multi-version abstraction: any catalog service
 // (MySQL, MariaDB, MongoDB, ...) can run several lines at once through this method.
 func (m *Manager) EnableLine(id, line string, port int) error {
-	k, err := m.idle(id)
+	k, release, err := m.reserve(id)
 	if err != nil {
 		return err
 	}
+	defer release()
 	version := installedLines(m.root, k)[line]
 	if version == "" {
 		return fmt.Errorf("%w: %s %s is not installed", ErrInvalid, k.Name, line)
@@ -1034,9 +1060,11 @@ func (m *Manager) EnableLine(id, line string, port int) error {
 // DisableLine stops a running non-active line. Its install and data stay.
 func (m *Manager) DisableLine(id, line string) error {
 	// Like EnableLine: an install that runs would write the line back when it commits.
-	if _, err := m.idle(id); err != nil {
+	_, release, err := m.reserve(id)
+	if err != nil {
 		return err
 	}
+	defer release()
 	return m.mutate(func(cfg *config.Config) error {
 		cfg.Services.RemoveLine(id, line)
 		return nil
