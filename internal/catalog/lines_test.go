@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"flock/internal/config"
@@ -145,5 +147,59 @@ func TestDisableLineWaitsForInstall(t *testing.T) {
 	m.mu.Unlock()
 	if err := m.DisableLine("mysql", "8.4"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("disable during an install: %v", err)
+	}
+}
+
+func TestEnabledSQLLineHasItsOwnSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix sockets")
+	}
+	root := t.TempDir()
+	checked := 0
+	for _, k := range Kinds("darwin") {
+		if k.ID != "mysql" && k.ID != "mariadb" {
+			continue
+		}
+		active, line := "9.7.2", "8.4.11"
+		if k.ID == "mariadb" {
+			active, line = "11.8.3", "10.11.14"
+		}
+		socket := func(spec []string) string {
+			for _, a := range spec {
+				if s, ok := strings.CutPrefix(a, "--socket="); ok {
+					return s
+				}
+			}
+			return ""
+		}
+		for _, v := range []string{active, line} {
+			// Existing data: nothing is initialised.
+			data := DataDir(root, k.ID, k.LineOf(v))
+			if err := os.MkdirAll(Dir(root, k.ID, v), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(data, "ibdata1"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a, err := Spec(root, k, config.Extra{Version: active, Port: 3306})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := LineSpec(root, k, config.LineRun{Version: line, Port: 3307})
+		if err != nil {
+			t.Fatal(err)
+		}
+		as, ls := socket(a.Args), socket(l.Args)
+		if as == "" || ls != strings.TrimSuffix(as, ".sock")+"-"+k.LineOf(line)+".sock" {
+			t.Fatalf("%s sockets: active %q, line %q", k.ID, as, ls)
+		}
+		checked++
+	}
+	if checked != 2 {
+		t.Fatalf("checked %d kinds", checked)
 	}
 }

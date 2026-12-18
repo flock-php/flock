@@ -98,7 +98,12 @@ func sqlSpec(goos string, p Paths, port int, server, admin string, initialise fu
 		if err != nil {
 			return supervisor.Spec{}, err
 		}
-		args = append(args, "--socket="+filepath.Join(run, server+".sock"))
+		// The active line keeps the socket clients know; a line next to it gets its own.
+		socket := server
+		if p.Instance != "" {
+			socket += "-" + p.Instance
+		}
+		args = append(args, "--socket="+filepath.Join(run, socket+".sock"))
 	}
 	spec := supervisor.Spec{
 		Path:       filepath.Join(p.Dir, "bin", exe(goos, server)),

@@ -50,6 +50,9 @@ type Paths struct {
 	Log     string // the service's log file
 	Version string
 	Line    string
+	// Instance is "" for the active line, and the line for one that runs next to it: what the
+	// server keeps outside its data directory (a socket) is named after it.
+	Instance string
 }
 
 // Kind is one service of the catalog.
@@ -985,6 +988,7 @@ func LineSpec(root string, k *Kind, lr config.LineRun) (supervisor.Spec, error) 
 	if err := os.MkdirAll(p.Data, 0o700); err != nil {
 		return supervisor.Spec{}, err
 	}
+	p.Instance = p.Line
 	spec, err := k.Spec(p, lr.Port)
 	if err != nil {
 		return supervisor.Spec{}, err
