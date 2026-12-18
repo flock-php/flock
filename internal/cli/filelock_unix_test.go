@@ -422,6 +422,38 @@ func TestFileLockDeadline(t *testing.T) {
 	}
 }
 
+// -w is one try at the least: however short its seconds, a free lock is taken, and a held one isn't
+// waited for. The clock moves a millisecond between its reads here, as a real one moves by more than
+// a nanosecond.
+func TestFileLockShortestWait(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	free, held, waiter := openLockFile(t, path, os.O_CREATE), openLockFile(t, path, 0), openLockFile(t, path, 0)
+	heldFD := int(held.Fd())
+	t.Cleanup(func() { syscall.Flock(heldFD, syscall.LOCK_UN) })
+
+	now := time.Unix(0, 0)
+	oldNow, oldSleep := fileLockNow, fileLockSleep
+	t.Cleanup(func() { fileLockNow, fileLockSleep = oldNow, oldSleep })
+	fileLockNow = func() time.Time {
+		now = now.Add(time.Millisecond)
+		return now
+	}
+	fileLockSleep = func(time.Duration) { t.Error("a wait of a nanosecond slept") }
+
+	if err := fileLockBefore(int(free.Fd()), syscall.LOCK_EX, 1); err != nil {
+		t.Errorf("-w 0.000000001 on a free lock: %v; want the lock", err)
+	}
+	if err := syscall.Flock(int(free.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(heldFD, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileLockBefore(int(waiter.Fd()), syscall.LOCK_EX, 1); err != errFileLockTimedOut {
+		t.Errorf("-w 0.000000001 on a held lock: %v; want %v", err, errFileLockTimedOut)
+	}
+}
+
 // A command given with a lock runs under it, and flock's status is its own. The lock file is made
 // where it doesn't exist, the lock is held while the command runs, and the command gets a descriptor
 // of it unless -o says not to.

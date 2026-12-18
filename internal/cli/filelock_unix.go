@@ -430,9 +430,9 @@ const (
 // fileLockBefore locks fd within d, and only within d: the lock's own error when it is got, and
 // errFileLockTimedOut when it isn't. It asks without blocking, again and again, rather than leave a call
 // waiting in the kernel once d is over: on macOS, closing a descriptor that another thread is still
-// blocked in flock(2) on waits for that to end, which is the very wait -w was told to give up on. No
-// ask starts once d is over, so a lock let go of after that isn't taken; the last ask is made just
-// before, so that one let go of before it still is.
+// blocked in flock(2) on waits for that to end, which is the very wait -w was told to give up on. The
+// first ask is made whatever the clock says; no later one starts once d is over, so a lock let go of
+// after that isn't taken; and the last one is made just before, so that a lock let go of before it is.
 // fileLockNow and fileLockSleep are the clock a -w wait goes by. Tests move them.
 var (
 	fileLockNow   = time.Now
@@ -442,8 +442,9 @@ var (
 func fileLockBefore(fd, op int, d time.Duration) error {
 	every := min(fileLockPoll, max(d/fileLockPolls, time.Millisecond))
 	deadline := fileLockNow().Add(d)
-	for {
-		if !fileLockNow().Before(deadline) {
+	for ask := 0; ; ask++ {
+		// The first ask is made whatever the clock says: -w is one try at the least, however short.
+		if ask > 0 && !fileLockNow().Before(deadline) {
 			return errFileLockTimedOut
 		}
 		err := syscall.Flock(fd, op|syscall.LOCK_NB)
