@@ -57,7 +57,8 @@ func (d *daemon) dbServers(cfg *config.Config) func(engine string, port int) wor
 	}
 }
 
-// TestDatabases implements api.Backend.
+// TestDatabases implements api.Backend. Flock remembers the databases it makes for runs in
+// test-databases.json of its home, and drops only those again.
 func (d *daemon) TestDatabases() *testdb.Manager {
 	return testdb.New(func(engine string, port int) (testdb.Server, error) {
 		cfg := d.config()
@@ -65,7 +66,7 @@ func (d *daemon) TestDatabases() *testdb.Manager {
 			return nil, &testdb.NotRunError{Why: "Flock is starting"}
 		}
 		return d.dbServer(cfg, engine, port)
-	}, testdb.ProcessAlive)
+	}, testdb.ProcessAlive, filepath.Join(d.root, "test-databases.json"))
 }
 
 // dbServices finds the database server of a Flock service ("postgres", "mysql", "mariadb"):

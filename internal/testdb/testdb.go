@@ -9,7 +9,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,26 +75,37 @@ type Manager struct {
 	servers func(engine string, port int) (Server, error)
 	// alive reports whether a process runs, by the ID a run's database is named with.
 	alive func(pid int) bool
+	// made is the file of the databases Flock made for runs (see type made).
+	made *made
 }
 
 // New is a Manager of Flock's servers (see Manager.servers) that tells a run that goes on from
-// one that was killed with alive.
-func New(servers func(engine string, port int) (Server, error), alive func(pid int) bool) *Manager {
-	return &Manager{servers: servers, alive: alive}
+// one that was killed with alive, and that remembers the databases it makes in the file.
+func New(servers func(engine string, port int) (Server, error), alive func(pid int) bool, file string) *Manager {
+	return &Manager{servers: servers, alive: alive, made: &made{path: file}}
 }
+
+// maxPID is the greatest process ID a run's database is named with: no system numbers its
+// processes higher, and a wider one would be cut down to another's by the system calls.
+const maxPID = math.MaxInt32
 
 // tagLength is the length of the longest tag a run's database's name ends with (see tag). Every
 // run of a project gets its name cut for it, kept or not, so that they share one prefix.
-const tagLength = len("_keep_00000000_00000000")
+const tagLength = len("_keep_0000000000_00000000")
+
+// workerRoom is the room a run's database's name leaves for what Laravel's parallel testing adds
+// for a worker's (_test_1, ...). The engines cut a name over 63 characters (MySQL: 64) off, which
+// would put a worker's database beyond Flock's reach.
+const workerRoom = len("_test_00000")
 
 // Name is the name of the database of a run of the project's database parent: <parent>_testing_<tag>
 // (see tag). prefix is what the run databases of parent start with. A long parent is cut, so that
-// the name stays within PostgreSQL's 63 characters (MySQL: 64).
+// the name, with what parallel testing adds for a worker, stays within PostgreSQL's 63 characters.
 func Name(parent, tag string) (name, prefix string) {
 	base := worktree.DatabaseChars(parent) + "_testing"
-	if len(base)+tagLength > 63 {
+	if len(base)+tagLength+workerRoom > 63 {
 		sum := sha1.Sum([]byte(parent))
-		base = base[:63-tagLength-6] + "_" + hex.EncodeToString(sum[:])[:5]
+		base = base[:63-tagLength-workerRoom-6] + "_" + hex.EncodeToString(sum[:])[:5]
 	}
 	return base + tag, base + "_"
 }
@@ -134,7 +147,8 @@ func runOf(name string) (run, bool) {
 	return run{prefix: m[1] + "_", pid: m[3], kept: m[2] != "", worker: m[5] != ""}, true
 }
 
-// Create makes the database of a run of the project's database on the server for req.
+// Create makes the database of a run of the project's database on the server for req, and
+// remembers it as one Flock made.
 func (m *Manager) Create(ctx context.Context, req Request) (Database, error) {
 	switch {
 	case req.Engine != PgSQL && req.Engine != MySQL && req.Engine != MariaDB:
@@ -142,8 +156,8 @@ func (m *Manager) Create(ctx context.Context, req Request) (Database, error) {
 	case req.Port < 1 || req.Port > 65535:
 		return Database{}, fmt.Errorf("%w: port %d", ErrInvalid, req.Port)
 	case strings.TrimSpace(req.Database) == "":
-		return Database{}, fmt.Errorf("%w: the project's database", ErrInvalid)
-	case req.PID <= 0:
+		return Database{}, fmt.Errorf("%w: the project's database is %q", ErrInvalid, req.Database)
+	case req.PID <= 0 || req.PID > maxPID:
 		return Database{}, fmt.Errorf("%w: the process of the run", ErrInvalid)
 	}
 	server, err := m.servers(req.Engine, req.Port)
@@ -158,22 +172,37 @@ func (m *Manager) Create(ctx context.Context, req Request) (Database, error) {
 	if err := server.Create(ctx, name); err != nil {
 		return Database{}, err
 	}
+	if err := m.made.add(name); err != nil {
+		// Forgotten, Flock would never sweep it: it must not stay.
+		_ = server.Drop(context.WithoutCancel(ctx), name)
+		return Database{}, err
+	}
 	return Database{Name: name, Prefix: prefix}, nil
 }
 
 // Drop drops the run's database req.Name, kept or not, and the ones Laravel's parallel testing
 // made of it, and names what it dropped. A database that is gone already is not an error; one
-// Flock didn't name is refused.
+// Flock didn't make for a run is refused, as a worktree's that looks like it is one.
 func (m *Manager) Drop(ctx context.Context, req Request) ([]string, error) {
-	r, ok := runOf(req.Name)
-	if !ok || r.worker {
+	if r, ok := runOf(req.Name); !ok || r.worker {
 		return nil, fmt.Errorf("%w: %q is not the database of a test run", ErrInvalid, req.Name)
+	}
+	if made, err := m.made.has(req.Name); err != nil {
+		return nil, err
+	} else if !made {
+		return nil, fmt.Errorf("%w: Flock didn't make %q for a test run, so it leaves it alone", ErrInvalid, req.Name)
 	}
 	server, err := m.servers(req.Engine, req.Port)
 	if err != nil {
 		return nil, err
 	}
-	return m.dropLike(ctx, server, func(name string) bool {
+	databases, err := server.Databases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The name stays remembered, so that asking again is not an error; a sweep forgets it once
+	// the server hasn't the database any more.
+	return dropWorkersFirst(ctx, server, databases, func(name string) bool {
 		// A worker's has the run's whole name in front of its own; every other name is left alone,
 		// however it starts.
 		_, ok := runOf(name)
@@ -181,41 +210,83 @@ func (m *Manager) Drop(ctx context.Context, req Request) ([]string, error) {
 	})
 }
 
-// Sweep drops the run databases of the project that start with req.Prefix whose run was killed,
-// as its process is gone, and names what it dropped. One a run keeps is left alone, whoever asks.
+// Sweep drops the databases of the project that Flock made for runs whose process is gone, as a
+// run that was killed leaves its database behind, with the ones parallel testing made of them. It
+// names what it dropped. One a run keeps is left alone, whoever asks.
 func (m *Manager) Sweep(ctx context.Context, req Request) ([]string, error) {
 	base, prefixed := strings.CutSuffix(req.Prefix, "_")
 	if !prefixed || base == "" || worktree.DatabaseChars(base) != base {
 		return nil, fmt.Errorf("%w: prefix %q", ErrInvalid, req.Prefix)
 	}
+	names, err := m.made.of(req.Prefix)
+	if err != nil {
+		return nil, err
+	}
 	server, err := m.servers(req.Engine, req.Port)
 	if err != nil {
 		return nil, err
 	}
-	return m.dropLike(ctx, server, func(name string) bool {
-		r, ok := runOf(name)
-		if !ok || r.prefix != req.Prefix || r.kept {
-			return false
-		}
-		n, err := strconv.Atoi(r.pid)
-		return err == nil && !m.alive(n)
-	})
-}
-
-// dropLike drops the databases of server that match says are the request's, in order, and names them.
-func (m *Manager) dropLike(ctx context.Context, server Server, match func(string) bool) ([]string, error) {
 	databases, err := server.Databases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var dropped []string
-	for _, name := range databases {
-		if match(name) {
-			if err := server.Drop(ctx, name); err != nil {
-				return dropped, err
-			}
-			dropped = append(dropped, name)
+	var dropped, gone []string
+	for _, name := range names {
+		r, ok := runOf(name)
+		pid, valid := pidOf(r)
+		if !ok || r.kept || !valid {
+			continue // kept, or not a name Flock gives: left alone
 		}
+		if !slices.Contains(databases, name) {
+			gone = append(gone, name) // not on the server any more: nothing to remember
+			continue
+		}
+		if m.alive(pid) {
+			continue // the run goes on
+		}
+		d, err := dropWorkersFirst(ctx, server, databases, func(n string) bool {
+			// A worker's has the run's whole name in front of its own; every other name is left
+			// alone, however it starts.
+			_, ok := runOf(n)
+			return ok && (n == name || strings.HasPrefix(n, name+"_test_"))
+		})
+		dropped = append(dropped, d...)
+		if err != nil {
+			return dropped, m.made.remove(gone...)
+		}
+		gone = append(gone, name)
+	}
+	return dropped, m.made.remove(gone...)
+}
+
+// pidOf is the process of the run r, as runOf read it from its database's name; false for what
+// no run's database is named with.
+func pidOf(r run) (int, bool) {
+	n, err := strconv.Atoi(r.pid)
+	return n, err == nil && n > 0 && n <= maxPID
+}
+
+// dropWorkersFirst drops, of the server's databases, those match says to drop: the ones parallel
+// testing made first, so that each goes with the run's own and not half-way. It names what it
+// dropped, in order.
+func dropWorkersFirst(ctx context.Context, server Server, databases []string, match func(string) bool) ([]string, error) {
+	var own, workers []string
+	for _, name := range databases {
+		if !match(name) {
+			continue
+		}
+		if r, _ := runOf(name); r.worker {
+			workers = append(workers, name)
+		} else {
+			own = append(own, name)
+		}
+	}
+	var dropped []string
+	for _, name := range slices.Concat(workers, own) {
+		if err := server.Drop(ctx, name); err != nil {
+			return dropped, err
+		}
+		dropped = append(dropped, name)
 	}
 	return dropped, nil
 }

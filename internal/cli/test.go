@@ -75,7 +75,7 @@ func testCommand(cmd *cobra.Command, s *state, dir string, args []string, self s
 	if err != nil {
 		return 1, err
 	}
-	plan, err := testPlanFor(dir, os.LookupEnv)
+	plan, err := testPlanFor(dir, opts.args, os.LookupEnv)
 	if err != nil {
 		return 1, err
 	}
@@ -83,6 +83,21 @@ func testCommand(cmd *cobra.Command, s *state, dir string, args []string, self s
 		return dropTestDatabase(cmd, s, plan, opts.drop)
 	}
 	keep, args := opts.keep, opts.args
+
+	// Ctrl+C is the tests' while they run. Before and after, it is Flock's to wait out, so that
+	// the database is made and dropped however often it is pressed; one before the tests ends the
+	// run as a shell does.
+	interrupted := make(chan os.Signal, 2)
+	signal.Notify(interrupted, os.Interrupt)
+	defer signal.Stop(interrupted)
+	pressed := func() bool {
+		select {
+		case <-interrupted:
+			return true
+		default:
+			return false
+		}
+	}
 
 	// The database of this run, unless the tests need none or Flock can't give them one.
 	name := ""
@@ -114,8 +129,12 @@ func testCommand(cmd *cobra.Command, s *state, dir string, args []string, self s
 	}
 
 	// The database is dropped however the tests end, unless asked to keep it.
-	code, runErr := runTests(self, s, dir, plan, args, name)
-	if runErr != nil {
+	code, runErr := 0, error(nil)
+	if pressed() {
+		for pressed() { // they were for Flock, not for the tests
+		}
+		code = 128 + 2 // SIGINT, as a shell reports a command interrupted
+	} else if code, runErr = runTests(self, s, dir, plan, args, name, interrupted); runErr != nil {
 		code = 1 // they never ran
 	}
 	if name == "" {
@@ -125,7 +144,7 @@ func testCommand(cmd *cobra.Command, s *state, dir string, args []string, self s
 		cmd.PrintErrf("kept %s — `flock test --drop %s` drops it\n", name, name)
 		return code, runErr
 	}
-	// With a context of its own: Ctrl+C may have ended the command's.
+	// With a context of its own: the command's may have ended.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if _, err := s.client().DropTestDatabase(ctx, api.TestDatabaseRequest{Engine: plan.engine, Port: plan.port, Name: name}); err != nil {
@@ -207,6 +226,8 @@ type testPlan struct {
 	engine, host string
 	port         int
 	database     string
+	// url is the project's DB_URL, "" when it names none: the tests take their database from it.
+	url string
 	// server says whether Flock runs the server the tests use.
 	server bool
 	// shared says why the run gets no database of its own; "" when it gets one.
@@ -220,13 +241,16 @@ func (p testPlan) own() bool { return p.server && p.shared == "" }
 // off says Flock runs no server for the tests, for the reason why, which the run is told.
 func (p *testPlan) off(why string) { p.server, p.shared = false, why }
 
-// testPlanFor is the plan for the project in dir. getenv is the environment of the tests' shell.
-func testPlanFor(dir string, getenv func(string) (string, bool)) (testPlan, error) {
+// testPlanFor is the plan for the project in dir, whose tests run with args: the runner's own,
+// which may name the configuration file the tests get their variables from. getenv is the
+// environment of the tests' shell.
+func testPlanFor(dir string, args []string, getenv func(string) (string, bool)) (testPlan, error) {
 	plan := testPlan{argv: testRunner(dir)}
 	if plan.argv == nil {
 		return plan, fmt.Errorf("%s has no Pest, PHPUnit or artisan: run `flock test` in a Laravel project's folder", dir)
 	}
-	settings, err := readTestSettings(dir, getenv)
+	file, none := phpunitSelected(args)
+	settings, err := readTestSettings(dir, file, none, getenv)
 	if err != nil {
 		return plan, err
 	}
@@ -239,12 +263,28 @@ func testPlanFor(dir string, getenv func(string) (string, bool)) (testPlan, erro
 	}
 	plan.server = true
 
-	// Laravel lets DB_URL say the server, the port and the database over the three of them.
+	// A cached configuration is the one the tests get, with no variable of the shell in it.
+	if fileExists(filepath.Join(dir, "bootstrap", "cache", "config.php")) {
+		plan.off("this project's configuration is cached (bootstrap/cache/config.php), so no variable points the tests at another database — `php artisan config:clear`")
+		return plan, nil
+	}
+	// Laravel reaches a MySQL or MariaDB server through DB_SOCKET when it names one, whichever
+	// server holds it: Flock can't tell that one from its own.
+	if socket := settings.get("DB_SOCKET"); socket != "" && plan.engine != testdb.PgSQL {
+		plan.off(fmt.Sprintf("the tests reach the %s server through the socket %s, which Flock can't tell from its own", plan.engine, socket))
+		return plan, nil
+	}
+
+	// Laravel lets DB_URL say the server, the port and the database over the three of them, and
+	// takes its database over DB_DATABASE: Flock has to write the run's into the URL too.
 	var u *url.URL
 	if raw := settings.get("DB_URL"); raw != "" {
-		if parsed, err := url.Parse(raw); err == nil {
-			u = parsed
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			plan.off("DB_URL is one Flock can't read")
+			return plan, nil
 		}
+		plan.url, u = raw, parsed
 	}
 	plan.host, plan.database = settings.get("DB_HOST"), settings.get("DB_DATABASE")
 	if u != nil {
@@ -273,7 +313,9 @@ func testPlanFor(dir string, getenv func(string) (string, bool)) (testPlan, erro
 
 	switch {
 	case settings.forced("DB_DATABASE"):
-		plan.shared = fmt.Sprintf("phpunit.xml forces DB_DATABASE, so the tests share %s", settings.get("DB_DATABASE"))
+		plan.shared = fmt.Sprintf("%s forces DB_DATABASE, so the tests share %s", settings.config, settings.get("DB_DATABASE"))
+	case settings.forced("DB_URL"):
+		plan.shared = fmt.Sprintf("%s forces DB_URL, so the tests share %s", settings.config, plan.database)
 	case plan.database == "":
 		plan.shared = fmt.Sprintf("%s names no DB_DATABASE", settings.file)
 	case !localHost(plan.host):
@@ -322,7 +364,8 @@ func localHost(host string) bool {
 // testSettings are the variables the tests of a project see: what phpunit.xml sets for them, over
 // the project's .env for tests (file), with the shell's over both.
 type testSettings struct {
-	file    string
+	file    string // the .env file the tests get
+	config  string // the configuration file the tests get their variables from, "" when none
 	env     *worktree.Dotenv
 	phpunit map[string]phpunitVar
 	getenv  func(string) (string, bool)
@@ -347,11 +390,45 @@ type phpunitConfig struct {
 	} `xml:"php"`
 }
 
-func readTestSettings(dir string, getenv func(string) (string, bool)) (testSettings, error) {
+// phpunitSelected is the configuration file the runner is told to use with the tests' arguments:
+// what -c or --configuration names, or none at all with --no-configuration. With neither, the
+// project's own is the one (see readTestSettings).
+func phpunitSelected(args []string) (file string, none bool) {
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "--no-configuration":
+			file, none = "", true
+		case arg == "-c" || arg == "--configuration":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				file, none = args[i], false
+			}
+		case strings.HasPrefix(arg, "--configuration="):
+			file, none = strings.TrimPrefix(arg, "--configuration="), false
+		}
+	}
+	return file, none
+}
+
+// readTestSettings reads what the tests of the project in dir see. The variables PHP's
+// configuration sets for them come from file when the runner is told to use it, from none when
+// it is told to use none, and else from the project's phpunit.xml, or phpunit.xml.dist. getenv is
+// the environment of the tests' shell.
+func readTestSettings(dir, file string, none bool, getenv func(string) (string, bool)) (testSettings, error) {
 	s := testSettings{file: ".env", phpunit: map[string]phpunitVar{}, getenv: getenv}
-	for _, name := range []string{"phpunit.xml", "phpunit.xml.dist"} {
+	names := []string{file}
+	if file == "" && !none {
+		names = []string{"phpunit.xml", "phpunit.xml.dist"}
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) {
+			if file != "" {
+				return s, fmt.Errorf("%s has no %s for the tests", dir, file)
+			}
 			continue
 		}
 		if err != nil {
@@ -361,6 +438,7 @@ func readTestSettings(dir string, getenv func(string) (string, bool)) (testSetti
 		if err := xml.Unmarshal(data, &config); err != nil {
 			return s, fmt.Errorf("parse %s: %w", name, err)
 		}
+		s.config = name
 		for _, v := range config.PHP.Env {
 			s.phpunit[v.Name] = phpunitVar{value: v.Value, forced: v.Force}
 		}
@@ -403,17 +481,15 @@ func (s testSettings) inFile(key string) string {
 }
 
 // runTests runs the tests through Flock's binary (self) and returns their exit code. The database
-// of the run is database, "" when the tests have none of their own.
-func runTests(self string, s *state, dir string, plan testPlan, args []string, database string) (int, error) {
+// of the run is database, "" when the tests have none of their own; interrupted receives Ctrl+C
+// (see testCommand).
+func runTests(self string, s *state, dir string, plan testPlan, args []string, database string, interrupted chan os.Signal) (int, error) {
 	tests := exec.Command(self, append(append([]string{"exec"}, plan.argv...), args...)...) // Flock's php
-	tests.Dir, tests.Env = dir, testEnv(s.root, database)
+	tests.Dir, tests.Env = dir, testEnv(s.root, database, plan.url)
 	tests.Stdin, tests.Stdout, tests.Stderr = os.Stdin, os.Stdout, os.Stderr
 
 	// The terminal's Ctrl+C reaches the tests as it does without Flock. Flock waits for them to
 	// end, to drop the database: the first is theirs, a second ends the wait.
-	interrupted := make(chan os.Signal, 2)
-	signal.Notify(interrupted, os.Interrupt)
-	defer signal.Stop(interrupted)
 	if err := tests.Start(); err != nil {
 		return 1, err
 	}
@@ -437,11 +513,13 @@ func runTests(self string, s *state, dir string, plan testPlan, args []string, d
 }
 
 // testEnv is the environment of the tests: the shell's, with Flock's bin first on PATH, so that
-// the tests and what they run find Flock's php, and with database for DB_DATABASE.
-func testEnv(root, database string) []string {
+// the tests and what they run find Flock's php, and, when the run has a database ("" when not),
+// with it for DB_DATABASE. When the project's connection is url (DB_URL, "" when it names none),
+// Laravel takes the database from the URL, so it is written there too.
+func testEnv(root, database, url string) []string {
 	env := os.Environ()
 	path := filepath.Join(root, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")
-	set := database == ""
+	set, urlSet := database == "", url == ""
 	for i, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
@@ -449,10 +527,25 @@ func testEnv(root, database string) []string {
 			env[i] = name + "=" + path
 		case !set && name == "DB_DATABASE":
 			env[i], set = name+"="+database, true
+		case !urlSet && name == "DB_URL":
+			env[i], urlSet = name+"="+withDatabase(url, database), true
 		}
 	}
 	if !set {
 		env = append(env, "DB_DATABASE="+database)
 	}
+	if !urlSet {
+		env = append(env, "DB_URL="+withDatabase(url, database))
+	}
 	return env
+}
+
+// withDatabase is the connection URL raw with database where it names its own.
+func withDatabase(raw, database string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.Path, u.RawPath = "/"+database, ""
+	return u.String()
 }

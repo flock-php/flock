@@ -5,6 +5,8 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,15 +26,6 @@ import (
 	"flock/internal/paths"
 	"flock/internal/testdb"
 )
-
-// runNamePattern matches the name of the database Flock gives a run of a project whose database
-// is Acme.
-const runNamePattern = `acme_testing_(?:keep_)?[0-9]{8,}_[0-9a-f]{8}`
-
-var runName = regexp.MustCompile(`^` + runNamePattern + `$`)
-
-// saidName finds the database Flock said it gave a run in what it said.
-var saidName = regexp.MustCompile(`(?m)^database (` + runNamePattern + `)$`)
 
 // TestFlockTestAgainstFlocksServers runs `flock test`, built from this checkout, in a project
 // whose "tests" connect as Laravel's do, against the PostgreSQL, MySQL and MariaDB of a Flock
@@ -120,12 +113,23 @@ func TestFlockTestAgainstFlocksServers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The project's database is this test's own, named as no other is: whatever is named
+			// after it on the server, this test made, and however it ends, drops.
+			var id [4]byte
+			if _, err := rand.Read(id[:]); err != nil {
+				t.Fatal(err)
+			}
+			tag := hex.EncodeToString(id[:])
+			parent, own := "AcmeE2E"+tag, "acmee2e"+tag+"_testing_"
+			const shape = `(?:keep_)?[0-9]{8,}_[0-9a-f]{8}`
+			runName := regexp.MustCompile(`^` + own + shape + `$`)
+			saidName := regexp.MustCompile(`(?m)^database (` + own + shape + `)$`)
+
 			ctx := context.Background()
-			// However this ends, no database of a run stays on the server.
 			t.Cleanup(func() {
 				names, _ := server.Databases(context.WithoutCancel(ctx))
 				for _, name := range names {
-					if base, _, _ := strings.Cut(name, "_test_"); runName.MatchString(base) {
+					if strings.HasPrefix(name, own) {
 						_ = server.Drop(context.WithoutCancel(ctx), name)
 					}
 				}
@@ -170,10 +174,10 @@ func TestFlockTestAgainstFlocksServers(t *testing.T) {
 				}
 			}
 
-			// The project: its tests' database is Acme on Flock's server.
+			// The project: its tests' database is the project's own on Flock's server.
 			project := t.TempDir()
 			for name, content := range map[string]string{
-				".env":            fmt.Sprintf("APP_ENV=local\nDB_CONNECTION=%s\nDB_HOST=127.0.0.1\nDB_PORT=%d\nDB_DATABASE=Acme\n", engine, port),
+				".env":            fmt.Sprintf("APP_ENV=local\nDB_CONNECTION=%s\nDB_HOST=127.0.0.1\nDB_PORT=%d\nDB_DATABASE=%s\n", engine, port, parent),
 				"vendor/bin/pest": pestStub,
 			} {
 				path := filepath.Join(project, name)
@@ -242,7 +246,7 @@ func TestFlockTestAgainstFlocksServers(t *testing.T) {
 			}
 
 			// The database of a run that was killed is dropped by the next run of the project.
-			killed, err := d.TestDatabases().Create(ctx, testdb.Request{Engine: engine, Port: port, Database: "Acme", PID: 1 << 30})
+			killed, err := d.TestDatabases().Create(ctx, testdb.Request{Engine: engine, Port: port, Database: parent, PID: 1 << 30})
 			if err != nil || !has(killed.Name) {
 				t.Fatalf("a killed run's database: %+v %v", killed, err)
 			}

@@ -86,6 +86,7 @@ func TestTestPlanFollowsWhatTheTestsSee(t *testing.T) {
 		name     string
 		files    map[string]string
 		shell    map[string]string
+		args     []string // the runner's own
 		want     testPlan
 		off      bool // Flock runs no server for these tests
 		wantFail string
@@ -166,12 +167,70 @@ func TestTestPlanFollowsWhatTheTestsSee(t *testing.T) {
 		{
 			name:  "DB_URL says the server, the port and the database",
 			files: map[string]string{pest: "", ".env": pgsqlEnv + "DB_URL=postgres://postgres:secret@127.0.0.1:6545/acme_url\n"},
-			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6545, database: "acme_url"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6545, database: "acme_url", url: "postgres://postgres:secret@127.0.0.1:6545/acme_url"},
 		},
 		{
 			name:  "DB_URL's port stands over a DB_PORT that is no port",
 			files: map[string]string{pest: "", ".env": "DB_CONNECTION=pgsql\nDB_DATABASE=acme\nDB_PORT=later\nDB_URL=postgres://postgres@127.0.0.1:6545/acme_url\n"},
-			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6545, database: "acme_url"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6545, database: "acme_url", url: "postgres://postgres@127.0.0.1:6545/acme_url"},
+		},
+		{
+			// As `flock test -c phpunit.pgsql.xml`: the file the runner is told to use is the one
+			// Flock reads, not the project's own phpunit.xml, which tests on SQLite here.
+			name:  "the configuration file the runner is told to use is the one Flock reads",
+			files: map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": laravelPhpunit, "phpunit.pgsql.xml": `<phpunit><php><env name="DB_PORT" value="6543"/></php></phpunit>`},
+			args:  []string{"-c", "phpunit.pgsql.xml"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6543, database: "Acme"},
+		},
+		{
+			name:  "--configuration=<file> says it too",
+			files: map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": laravelPhpunit, "phpunit.pgsql.xml": `<phpunit><php><env name="DB_PORT" value="6543"/></php></phpunit>`},
+			args:  []string{"--configuration=phpunit.pgsql.xml"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6543, database: "Acme"},
+		},
+		{
+			name:  "--no-configuration reads none",
+			files: map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": laravelPhpunit},
+			args:  []string{"--no-configuration"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 5432, database: "Acme"},
+		},
+		{
+			name:  "the last word is the runner's: --configuration over --no-configuration",
+			files: map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": laravelPhpunit, "phpunit.pgsql.xml": `<phpunit><php><env name="DB_PORT" value="6543"/></php></phpunit>`},
+			args:  []string{"--no-configuration", "--configuration", "phpunit.pgsql.xml"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6543, database: "Acme"},
+		},
+		{
+			name:  "phpunit.xml forces DB_URL",
+			files: map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": `<phpunit><php><env name="DB_URL" value="postgres://127.0.0.1:6545/acme_test" force="true"/></php></phpunit>`},
+			want: testPlan{argv: []string{"php", pest}, engine: "pgsql", host: "127.0.0.1", port: 6545, database: "acme_test", url: "postgres://127.0.0.1:6545/acme_test",
+				shared: "phpunit.xml forces DB_URL, so the tests share acme_test"},
+		},
+		{
+			name:  "a DB_URL Flock can't read",
+			files: map[string]string{pest: "", ".env": "DB_CONNECTION=pgsql\nDB_DATABASE=acme\nDB_URL=postgres://[::1:6545/acme\n"},
+			want:  testPlan{argv: []string{"php", pest}, engine: "pgsql", shared: "DB_URL is one Flock can't read"},
+			off:   true,
+		},
+		{
+			name:  "the tests reach MySQL through a socket",
+			files: map[string]string{phpunit: "", ".env": "DB_CONNECTION=mysql\nDB_DATABASE=acme\nDB_SOCKET=/tmp/mysql.sock\n"},
+			want:  testPlan{argv: []string{"php", phpunit}, engine: "mysql", shared: "the tests reach the mysql server through the socket /tmp/mysql.sock, which Flock can't tell from its own"},
+			off:   true,
+		},
+		{
+			name: "a cached configuration can't be pointed at another database",
+			files: map[string]string{
+				pest: "", ".env": pgsqlEnv, "bootstrap/cache/config.php": "<?php return [];",
+			},
+			want: testPlan{argv: []string{"php", pest}, engine: "pgsql", shared: "this project's configuration is cached (bootstrap/cache/config.php), so no variable points the tests at another database — `php artisan config:clear`"},
+			off:  true,
+		},
+		{
+			name:     "a configuration file that isn't there",
+			files:    map[string]string{pest: "", ".env": pgsqlEnv, "phpunit.xml": laravelPhpunit},
+			args:     []string{"-c", "phpunit.gone.xml"},
+			wantFail: "has no phpunit.gone.xml for the tests",
 		},
 		{
 			name:  "a server on another machine is not Flock's",
@@ -209,7 +268,7 @@ func TestTestPlanFollowsWhatTheTestsSee(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan, err := testPlanFor(laravelProject(t, tc.files), func(key string) (string, bool) {
+			plan, err := testPlanFor(laravelProject(t, tc.files), tc.args, func(key string) (string, bool) {
 				v, ok := tc.shell[key]
 				return v, ok
 			})
@@ -223,7 +282,7 @@ func TestTestPlanFollowsWhatTheTestsSee(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !slices.Equal(plan.argv, tc.want.argv) || plan.engine != tc.want.engine || plan.host != tc.want.host || plan.port != tc.want.port ||
-				plan.database != tc.want.database || plan.shared != tc.want.shared || plan.server != (tc.want.engine != "" && !tc.off) {
+				plan.database != tc.want.database || plan.url != tc.want.url || plan.shared != tc.want.shared || plan.server != (tc.want.engine != "" && !tc.off) {
 				t.Fatalf("got %+v, want %+v (Flock's server: %v)", plan, tc.want, tc.want.engine != "" && !tc.off)
 			}
 		})
@@ -260,7 +319,7 @@ func TestTakeOptionsLeavesTheTestsTheirArguments(t *testing.T) {
 }
 
 func TestTestEnvPointsTheTestsAtTheRunsDatabaseAndFlocksBin(t *testing.T) {
-	unset(t, "DB_DATABASE")
+	unset(t, "DB_DATABASE", "DB_URL")
 	t.Setenv("PATH", "/usr/bin")
 	root := t.TempDir()
 	const runs = "acme_testing_00000001_00000002"
@@ -281,21 +340,54 @@ func TestTestEnvPointsTheTestsAtTheRunsDatabaseAndFlocksBin(t *testing.T) {
 	}
 
 	// Flock's bin comes first, so that the tests find Flock's php.
-	path, _ := value(testEnv(root, runs), "PATH")
+	path, _ := value(testEnv(root, runs, ""), "PATH")
 	if first, _, _ := strings.Cut(path, string(os.PathListSeparator)); first != filepath.Join(root, "bin") {
 		t.Fatalf("PATH starts with %s, want Flock's bin", first)
 	}
 	// A run with a database of its own gets it for DB_DATABASE, set or not in the shell.
-	if v, ok := value(testEnv(root, runs), "DB_DATABASE"); !ok || v != runs {
+	if v, ok := value(testEnv(root, runs, ""), "DB_DATABASE"); !ok || v != runs {
 		t.Fatalf("DB_DATABASE is %q (set: %v)", v, ok)
 	}
 	t.Setenv("DB_DATABASE", "acme")
-	if v, ok := value(testEnv(root, runs), "DB_DATABASE"); !ok || v != runs {
+	if v, ok := value(testEnv(root, runs, ""), "DB_DATABASE"); !ok || v != runs {
 		t.Fatalf("with the shell's acme: DB_DATABASE is %q (set: %v)", v, ok)
 	}
 	// Without one, the shell's DB_DATABASE stays as it is.
-	if v, ok := value(testEnv(root, ""), "DB_DATABASE"); !ok || v != "acme" {
+	if v, ok := value(testEnv(root, "", ""), "DB_DATABASE"); !ok || v != "acme" {
 		t.Fatalf("DB_DATABASE is %q (set: %v), want the shell's acme", v, ok)
+	}
+
+	// Laravel takes the database from DB_URL over DB_DATABASE: the run's goes there too, with
+	// the rest of the URL as it is.
+	const url = "postgres://postgres:secret@127.0.0.1:6545/acme?sslmode=disable"
+	if v, ok := value(testEnv(root, runs, url), "DB_URL"); !ok || v != "postgres://postgres:secret@127.0.0.1:6545/"+runs+"?sslmode=disable" {
+		t.Fatalf("DB_URL is %q (set: %v)", v, ok)
+	}
+	t.Setenv("DB_URL", url)
+	if v, _ := value(testEnv(root, runs, url), "DB_URL"); v != "postgres://postgres:secret@127.0.0.1:6545/"+runs+"?sslmode=disable" {
+		t.Fatalf("with the shell's URL: DB_URL is %q", v)
+	}
+}
+
+func TestPhpunitSelectedFollowsTheRunner(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		file string
+		none bool
+	}{
+		{"", "", false},
+		{"--filter=Unit -v", "", false},
+		{"-c phpunit.xml --filter=Unit", "phpunit.xml", false},
+		{"--configuration phpunit.pgsql.xml", "phpunit.pgsql.xml", false},
+		{"--configuration=phpunit.pgsql.xml -c x", "x", false},
+		{"-c --no-configuration", "", true}, // -c names no file: the runner's problem, not Flock's
+		{"--no-configuration", "", true},
+		{"--no-configuration -c a.xml", "a.xml", false},
+		{"-c --filter=Unit", "", false}, // no file is named: not Flock's to read
+	} {
+		if file, none := phpunitSelected(strings.Fields(tc.args)); file != tc.file || none != tc.none {
+			t.Errorf("%s: got %q %v, want %q %v", tc.args, file, none, tc.file, tc.none)
+		}
 	}
 }
 

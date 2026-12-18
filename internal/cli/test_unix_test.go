@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,15 @@ type testDaemon struct {
 	create, sweep, drop int
 	why                 string
 	swept               []string
+	// holdSweep and holdDrop, when set, are what those requests wait for before they are answered.
+	holdSweep, holdDrop chan struct{}
+}
+
+// hold makes the daemon answer its sweep, or its drop, only once hold closes.
+func (d *testDaemon) hold(sweep, drop chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.holdSweep, d.holdDrop = sweep, drop
 }
 
 // testDaemonFor makes a daemon for a Flock home, which it returns with the daemon.
@@ -81,6 +91,17 @@ func (d *testDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	d.calls = append(d.calls, testCall{r.Method, r.URL.RequestURI(), req})
 	var status int
 	var answer any
+	hold := func() {
+		d.mu.Lock()
+		sweep, drop := d.holdSweep, d.holdDrop
+		d.mu.Unlock()
+		if r.Method == http.MethodDelete && drop != nil {
+			<-drop
+		}
+		if r.URL.Path == "/v1/test-databases/sweep" && sweep != nil {
+			<-sweep
+		}
+	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/test-databases":
 		status, answer = d.create, testdb.Database{Name: runDatabase, Prefix: "acme_testing_"}
@@ -95,6 +116,7 @@ func (d *testDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusNotFound
 	}
 	d.mu.Unlock()
+	hold()
 	if status != http.StatusOK {
 		answer = map[string]string{"error": d.why}
 	}
@@ -127,6 +149,7 @@ func fakeFlock(t *testing.T, root, body string) string {
 // in the file FLOCK_TEST_LOG names, and ends the tests as FLOCK_TEST_EXIT says.
 const runnerBody = `printf '%s\n' "$@" >> "$FLOCK_TEST_LOG"
 printf 'DB_DATABASE=%s\n' "$DB_DATABASE" >> "$FLOCK_TEST_LOG"
+printf 'DB_URL=%s\n' "$DB_URL" >> "$FLOCK_TEST_LOG"
 if [ "$1" = exec ]; then exit "${FLOCK_TEST_EXIT:-0}"; fi
 exit 0
 `
@@ -181,6 +204,15 @@ func (r *testRun) ran(t *testing.T) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
+// ranWithTheShellDatabase fails unless the tests ran and got the shell's DB_DATABASE and DB_URL, as
+// they do when Flock gives the run no database of its own.
+func (r *testRun) ranWithTheShellDatabase(t *testing.T) {
+	t.Helper()
+	if ran := r.ran(t); len(ran) < 2 || strings.Join(ran[len(ran)-2:], " ") != "DB_DATABASE= DB_URL=" {
+		t.Fatalf("the tests ran with %q: DB_DATABASE and DB_URL must be the shell's", ran)
+	}
+}
+
 // said is what Flock printed.
 func (r *testRun) said() string { return r.out.String() }
 
@@ -217,7 +249,7 @@ func TestTestRunsInADatabaseOfTheRunsOwnAndDropsItAfterwards(t *testing.T) {
 		t.Fatalf("the daemon was asked %+v, want %+v", got, want)
 	}
 	// The tests get their arguments, and Flock's php: they ran through `flock exec`.
-	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--filter=Unit", "-v", "DB_DATABASE=" + runDatabase}) {
+	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--filter=Unit", "-v", "DB_DATABASE=" + runDatabase, "DB_URL="}) {
 		t.Fatalf("the tests ran with %q", ran)
 	}
 	if said := r.said(); said != "database "+runDatabase+"\ndropped the databases of runs that were killed: "+runDatabase+"\n" {
@@ -236,7 +268,7 @@ func TestTestKeepsTheRunsDatabaseWhenAsked(t *testing.T) {
 	if got := r.daemon.asked(); !slices.Equal(got, []testCall{createCall(os.Getpid(), true), sweepCall()}) {
 		t.Fatalf("the daemon was asked %+v: the database must be kept", got)
 	}
-	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--filter=Unit", "DB_DATABASE=" + keptDatabase}) {
+	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--filter=Unit", "DB_DATABASE=" + keptDatabase, "DB_URL="}) {
 		t.Fatalf("the tests ran with %q: --keep is Flock's, not theirs", ran)
 	}
 	if said := r.said(); said != "database "+keptDatabase+"\nkept "+keptDatabase+" — `flock test --drop "+keptDatabase+"` drops it\n" {
@@ -276,7 +308,7 @@ func TestTestPassesWhatFollowsDashDashToTheTests(t *testing.T) {
 	if _, err := r.run(t, pestProject(""), "--keep", "--", "--keep", "-v"); err != nil {
 		t.Fatal(err)
 	}
-	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--", "--keep", "-v", "DB_DATABASE=" + keptDatabase}) {
+	if ran := r.ran(t); !slices.Equal(ran, []string{"exec", "php", "vendor/bin/pest", "--", "--keep", "-v", "DB_DATABASE=" + keptDatabase, "DB_URL="}) {
 		t.Fatalf("the tests ran with %q", ran)
 	}
 }
@@ -307,9 +339,7 @@ func TestTestRunsAsTheyAreWhenFlockGivesNoDatabase(t *testing.T) {
 			if asked := r.daemon.asked(); len(asked) != 0 {
 				t.Fatalf("the daemon was asked %+v", asked)
 			}
-			if ran := r.ran(t); ran[len(ran)-1] != "DB_DATABASE=" {
-				t.Fatalf("the tests ran with %q: DB_DATABASE must be the shell's", ran)
-			}
+			r.ranWithTheShellDatabase(t)
 			if said := r.said(); said != tc.said {
 				t.Fatalf("Flock said %q, want %q", said, tc.said)
 			}
@@ -328,9 +358,7 @@ func TestTestRunsAsTheyAreWhenFlockRunsNoServer(t *testing.T) {
 	if asked := r.daemon.asked(); !slices.Equal(asked, askedCalls(os.Getpid())[:1]) {
 		t.Fatalf("the daemon was asked %+v: only for the database", asked)
 	}
-	if ran := r.ran(t); ran[len(ran)-1] != "DB_DATABASE=" {
-		t.Fatalf("the tests ran with %q", ran)
-	}
+	r.ranWithTheShellDatabase(t)
 	if said := r.said(); said != "Flock gives this run no database of its own: PostgreSQL is switched off — start it in the Flock app.\n" {
 		t.Fatalf("Flock said %q", said)
 	}
@@ -483,4 +511,92 @@ func interruptedRun(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return code
+}
+
+// The run's database goes where the tests take it from: DB_URL too, when the project has one, as
+// Laravel takes the database from the URL over DB_DATABASE.
+func TestTestPointsDBURLAtTheRunsDatabase(t *testing.T) {
+	r := newTestRun(t)
+	files := pestProject("")
+	files[".env"] = pgsqlEnv + "DB_URL=postgres://postgres:secret@127.0.0.1:5432/acme_url\n"
+	if code, err := r.run(t, files); err != nil || code != 0 {
+		t.Fatalf("Flock ended with %d %v", code, err)
+	}
+	if ran := r.ran(t); strings.Join(ran[len(ran)-2:], " ") != "DB_DATABASE="+runDatabase+" DB_URL=postgres://postgres:secret@127.0.0.1:5432/"+runDatabase {
+		t.Fatalf("the tests ran with %q", ran)
+	}
+}
+
+// Ctrl+C while Flock makes the database ends the run as a shell does, and the database is dropped
+// all the same. Ctrl+C while Flock drops it doesn't end Flock before the server got that.
+func TestTestTakesCtrlCOutsideTheTestsToo(t *testing.T) {
+	if os.Getenv("FLOCK_TEST_RUN") != "" {
+		os.Exit(interruptedRun(t))
+		return
+	}
+	for _, tc := range []struct {
+		name       string
+		during     string // the request Flock is held in
+		testsEnded int    // their exit code
+		want       int
+	}{
+		{"making the database", "sweep", 0, 130},
+		{"dropping the database", "drop", 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRun(t)
+			t.Setenv("FLOCK_TEST_EXIT", strconv.Itoa(tc.testsEnded))
+			hold, requests := make(chan struct{}), 2
+			if tc.during == "drop" {
+				r.daemon.hold(nil, hold)
+				requests = 3
+			} else {
+				r.daemon.hold(hold, nil)
+			}
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := exec.Command(self, "-test.run=^TestTestTakesCtrlCOutsideTheTestsToo$")
+			run.Env = append(os.Environ(), "FLOCK_TEST_RUN=1", "FLOCK_TEST_ROOT="+r.root,
+				"FLOCK_TEST_PROJECT="+laravelProject(t, pestProject("")), "FLOCK_TEST_SELF="+r.self)
+			var out bytes.Buffer
+			run.Stdout, run.Stderr = &out, &out
+			if err := run.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- run.Wait() }()
+
+			// Flock is in the request, where the daemon holds it.
+			for start := time.Now(); len(r.daemon.asked()) < requests; {
+				select {
+				case err := <-exited:
+					t.Fatalf("Flock ended with %v before it was there:\n%s", err, out.String())
+				case <-time.After(20 * time.Millisecond):
+				}
+				if time.Since(start) > 15*time.Second {
+					t.Fatalf("Flock never asked: %v\n%s", r.daemon.asked(), out.String())
+				}
+			}
+			if err := run.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-exited:
+				t.Fatalf("one Ctrl+C ended Flock with %v while it was %s:\n%s", err, tc.name, out.String())
+			case <-time.After(300 * time.Millisecond):
+			}
+			close(hold)
+			if err := <-exited; err == nil || run.ProcessState.ExitCode() != tc.want {
+				t.Errorf("Flock ended with %v %d, want %d:\n%s", err, run.ProcessState.ExitCode(), tc.want, out.String())
+			}
+			if got := r.daemon.asked(); !slices.Equal(got, append(askedCalls(run.Process.Pid), dropCall(runDatabase))) {
+				t.Errorf("the daemon was asked %+v: the database must be dropped", got)
+			}
+			if ran := r.ran(t); (len(ran) > 0) != (tc.during == "drop") {
+				t.Errorf("the tests ran with %q", ran)
+			}
+		})
+	}
 }
