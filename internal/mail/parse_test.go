@@ -104,3 +104,21 @@ func TestFindRejectsPathTraversal(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestFindDoesNotTreatIDAsGlobPattern(t *testing.T) {
+	dir, _ := storeMessage(t, "From: a@b.test\r\nSubject: hi\r\n\r\nplain body\r\n")
+
+	// Each of these patterns matches the stored 1-000001.eml under glob
+	// semantics, but none of them is the message's literal ID.
+	for _, id := range []string{"*", "?", "1-00000?", "[1]-000001", "1-*"} {
+		if msg, err := Find(dir, id); err == nil {
+			t.Fatalf("Find(%q) returned message %q, want no-message error", id, msg.ID)
+		}
+	}
+	if _, err := Find(dir, "["); err == nil {
+		t.Fatal("Find(\"[\") expected no-message error")
+	}
+	if msg, err := Find(dir, "1-000001"); err != nil || msg.ID != "1-000001" {
+		t.Fatalf("Find(exact id) = %+v, %v", msg, err)
+	}
+}

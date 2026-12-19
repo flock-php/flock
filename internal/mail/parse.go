@@ -56,14 +56,31 @@ type part struct {
 
 // Find locates a message by ID across all inboxes.
 func Find(dir, id string) (Message, error) {
-	if strings.ContainsAny(id, `/\`) {
+	if id == "" || strings.ContainsAny(id, `/\`) {
 		return Message{}, fmt.Errorf("invalid message id %q", id)
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*", id+".eml"))
-	if len(matches) == 0 {
-		return Message{}, fmt.Errorf("no message %s", id)
+	// Compare the file name literally instead of globbing with the ID as
+	// the pattern: a glob would let "*" or "1-*" return a message the
+	// caller never named, and a malformed "[" would silently match none.
+	inboxes, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Message{}, fmt.Errorf("no message %s", id)
+		}
+		return Message{}, err
 	}
-	return read(matches[0])
+	for _, inbox := range inboxes {
+		if !inbox.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, inbox.Name(), id+".eml")
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		return read(path)
+	}
+	return Message{}, fmt.Errorf("no message %s", id)
 }
 
 // Parse reads a stored message and decodes its bodies, headers and attachments.
