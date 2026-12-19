@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,10 @@ func same(a, b Spec) bool {
 type Supervisor struct {
 	mu    sync.Mutex
 	procs map[string]*proc
+	// stopping holds the processes taken out of procs that are still being halted. They are
+	// halted with mu released, so a slow stop doesn't hold up Status and the others; a
+	// replacement under the same name waits for its predecessor here before it starts.
+	stopping map[string]*proc
 }
 
 type proc struct {
@@ -76,7 +81,7 @@ type ProcStatus struct {
 
 // New creates an empty supervisor.
 func New() *Supervisor {
-	return &Supervisor{procs: map[string]*proc{}}
+	return &Supervisor{procs: map[string]*proc{}, stopping: map[string]*proc{}}
 }
 
 // Ensure starts spec, or restarts it when it is running with a different spec.
@@ -85,17 +90,43 @@ func (s *Supervisor) Ensure(spec Spec) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if p, ok := s.procs[spec.Name]; ok {
-		if same(p.spec, spec) {
-			return false
+	// Halting or waiting for a halt releases s.mu, so the map is checked again afterwards: another
+	// Ensure may have started the process under this name in the meantime.
+	for {
+		if p, ok := s.procs[spec.Name]; ok {
+			if same(p.spec, spec) {
+				return false
+			}
+			s.haltUnlocked(p)
+			continue
 		}
-		p.halt()
+		if p, ok := s.stopping[spec.Name]; ok {
+			s.mu.Unlock()
+			<-p.done
+			s.mu.Lock()
+			continue
+		}
+		break
 	}
 
 	p := &proc{spec: spec, stop: make(chan struct{}), done: make(chan struct{})}
 	s.procs[spec.Name] = p
 	go p.run()
 	return true
+}
+
+// haltUnlocked takes p out of procs and halts it with s.mu released. s.mu must be held; it is held
+// again when haltUnlocked returns.
+func (s *Supervisor) haltUnlocked(p *proc) {
+	name := p.spec.Name
+	delete(s.procs, name)
+	s.stopping[name] = p
+	s.mu.Unlock()
+	p.halt()
+	s.mu.Lock()
+	if s.stopping[name] == p {
+		delete(s.stopping, name)
+	}
 }
 
 // Running lists the names of supervised processes.
@@ -138,17 +169,41 @@ func (s *Supervisor) Status() []ProcStatus {
 	return out
 }
 
-// Retain stops every process whose name is not in keep.
+// Retain stops every process whose name is not in keep, all at once, and waits for them to exit
+// (and for those not in keep that were already stopping).
 func (s *Supervisor) Retain(keep map[string]bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	var halt, wait []*proc
 	for name, p := range s.procs {
 		if !keep[name] {
-			p.halt()
 			delete(s.procs, name)
+			s.stopping[name] = p
+			halt = append(halt, p)
 		}
 	}
+	for name, p := range s.stopping {
+		if !keep[name] && !slices.Contains(halt, p) {
+			wait = append(wait, p)
+		}
+	}
+	s.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, p := range halt {
+		wg.Go(p.halt)
+	}
+	wg.Wait()
+	for _, p := range wait {
+		<-p.done
+	}
+
+	s.mu.Lock()
+	for _, p := range halt {
+		if s.stopping[p.spec.Name] == p {
+			delete(s.stopping, p.spec.Name)
+		}
+	}
+	s.mu.Unlock()
 }
 
 // StopAll stops every process and waits for them to exit.
