@@ -27,12 +27,25 @@ func NewLeaves() *Leaves {
 	return &Leaves{certs: map[string]*tls.Certificate{}}
 }
 
+// cleanupOutdated removes the cached certificates Get would no longer reuse - the ones
+// that have expired or entered the renewal window - so outdated subdomain leaves are
+// dropped as they go stale instead of accumulating until the cache hits maxLeaves and
+// starts over. It is the one place that decides what an outdated leaf is; callers hold l.mu.
+func (l *Leaves) cleanupOutdated() {
+	for key, c := range l.certs {
+		if c.Leaf == nil || time.Until(c.Leaf.NotAfter) <= renewalWindow {
+			delete(l.certs, key)
+		}
+	}
+}
+
 // Get returns a certificate for name signed by ca, issuing it on first use or when it nears expiry.
 func (l *Leaves) Get(ca *CA, name string) (*tls.Certificate, error) {
 	key := ca.Fingerprint() + " " + name
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.cleanupOutdated()
 	if c, ok := l.certs[key]; ok && time.Until(c.Leaf.NotAfter) > renewalWindow {
 		return c, nil
 	}

@@ -211,7 +211,7 @@ func (ca *CA) leafIsCurrent(path, domain string) bool {
 	if err != nil {
 		return false
 	}
-	if time.Until(cert.NotAfter) < renewalWindow || !slices.Contains(cert.DNSNames, domain) || !slices.Contains(cert.DNSNames, "localhost") {
+	if time.Until(cert.NotAfter) < renewalWindow || !slices.Contains(cert.DNSNames, domain) || !slices.Contains(cert.DNSNames, "*."+domain) || !slices.Contains(cert.DNSNames, "localhost") {
 		return false
 	}
 	return cert.CheckSignatureFrom(ca.cert) == nil

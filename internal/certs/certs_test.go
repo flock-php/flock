@@ -6,11 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func verify(t *testing.T, ca *CA, certPath, host string) error {
@@ -263,6 +265,51 @@ func TestSiteCertReusesMatchingTLSKeyPair(t *testing.T) {
 		t.Fatal("matching current TLS keypair was reissued")
 	}
 	checkSiteTLSCertificate(t, ca, certPath, keyPath)
+}
+
+func TestSiteCertReissuesLeafWithoutWildcardSAN(t *testing.T) {
+	ca, certPath, keyPath := issueTestSiteCert(t)
+
+	// Simulate a leaf issued by an older Flock version: same CA, not expiring
+	// soon, and carrying the domain and localhost, but no wildcard SAN.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		Subject:      pkix.Name{CommonName: "app.test", Organization: []string{"Flock local development"}},
+		DNSNames:     []string{"app.test", "localhost"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(leafValidity),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKey(keyPath, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePEM(certPath, "CERTIFICATE", der, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := string(readCAFile(t, certPath))
+	if ca.leafIsCurrent(certPath, "app.test") {
+		t.Fatal("leaf without the wildcard SAN was treated as current")
+	}
+
+	if _, _, err := ca.SiteCert("app.test"); err != nil {
+		t.Fatal(err)
+	}
+	if string(readCAFile(t, certPath)) == legacy {
+		t.Fatal("leaf without the wildcard SAN was not reissued")
+	}
+	if err := verify(t, ca, certPath, "api.app.test"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func issueTestSiteCert(t *testing.T) (*CA, string, string) {
