@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,11 +15,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"flock/internal/certs"
+	"flock/internal/download"
 	"flock/internal/node"
 	"flock/internal/php"
 )
 
-const composerURL = "https://getcomposer.org/download/latest-stable/composer.phar"
+// composerURL is a var so tests can point ensureComposer at a local server.
+var composerURL = "https://getcomposer.org/download/latest-stable/composer.phar"
 
 func newInstallCommand() *cobra.Command {
 	var skipPrivileged, privilegedOnly, ignoreConflicts bool
@@ -216,30 +220,46 @@ func ensureComposer(ctx context.Context, root string) error {
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, composerURL, nil)
+	// The phar is the one executable install does not get from the signed manifest or a
+	// pinned internal/download call, so verify it the same way those do: against the
+	// SHA-256 getcomposer.org publishes for it, fetched separately from the phar itself.
+	// latest-stable moves, so the checksum cannot be pinned in the source; a missing or
+	// malformed one fails the install rather than leaving an unverified phar in tools/.
+	sum, err := composerChecksum(ctx, composerURL)
 	if err != nil {
 		return err
+	}
+	return download.File(ctx, nil, composerURL, path, sum, nil)
+}
+
+// composerChecksum fetches the SHA-256 published for the phar at url: the file at
+// url + ".sha256sum", in sha256sum format ("<hex>  composer.phar"). Anything other than
+// one well-formed hex digest is an error.
+func composerChecksum(ctx context.Context, url string) (string, error) {
+	sumURL := url + ".sha256sum"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sumURL, nil)
+	if err != nil {
+		return "", err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", composerURL, resp.Status)
+		return "", fmt.Errorf("GET %s: %s", sumURL, resp.Status)
 	}
-
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		return err
+	fields := strings.Fields(string(body))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("GET %s: empty checksum file", sumURL)
 	}
-	if err := f.Close(); err != nil {
-		return err
+	sum := fields[0]
+	if raw, err := hex.DecodeString(sum); err != nil || len(raw) != sha256.Size {
+		return "", fmt.Errorf("GET %s: malformed SHA-256 %q", sumURL, sum)
 	}
-	return os.Rename(tmp, path)
+	return sum, nil
 }
