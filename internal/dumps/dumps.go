@@ -218,8 +218,12 @@ func List(root string) ([]Entry, error) {
 
 	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
 	if len(lines) > MaxEntries {
-		lines = lines[len(lines)-MaxEntries:]
-		_ = os.WriteFile(File(root), append(bytes.Join(lines, []byte("\n")), '\n'), 0o600)
+		// Best effort, as before: a failed trim still lists what was read.
+		if trimmed, err := trimFile(root, data); err == nil {
+			lines = trimmed
+		} else {
+			lines = lines[len(lines)-MaxEntries:]
+		}
 	}
 
 	entries := make([]Entry, 0, len(lines))
@@ -231,6 +235,79 @@ func List(root string) ([]Entry, error) {
 		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+// trimAttempts bounds how often the trim starts over when the dump server
+// appended while the trimmed file was being prepared.
+const trimAttempts = 3
+
+// trimFile replaces the dumps file with its newest MaxEntries lines, given the
+// snapshot List read, and returns the lines it stored. The replacement goes
+// through a temp file in the same directory plus a rename, so a concurrent
+// reader sees the old file or the new one, never a half-written one.
+//
+// Two writers append to the file meanwhile. Append (the daemon's agent path)
+// opens it by path on every call and holds appendMu, which the trim also
+// holds, so a daemon append waits out the trim and lands in the new file. The
+// PHP dump server is a separate process: it opens the file by path and
+// appends under an exclusive lock the Go side does not take. To keep its
+// dumps, the file is read again after the temp file is written and, if it
+// changed since the snapshot, the trim starts over from the fresh contents.
+// A dump the server appends between that last read and the rename can still
+// be lost; closing that final gap would take a lock both processes share.
+func trimFile(root string, snapshot []byte) ([][]byte, error) {
+	appendMu.Lock()
+	defer appendMu.Unlock()
+
+	path := File(root)
+	data := snapshot
+	for attempt := 0; ; attempt++ {
+		lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+		if len(lines) > MaxEntries {
+			lines = lines[len(lines)-MaxEntries:]
+		}
+		trimmed := append(bytes.Join(lines, []byte("\n")), '\n')
+
+		tmp, err := os.CreateTemp(filepath.Dir(path), ".dumps.jsonl-*")
+		if err != nil {
+			return nil, err
+		}
+		tmpName := tmp.Name()
+		if _, err := tmp.Write(trimmed); err != nil {
+			tmp.Close()
+			os.Remove(tmpName)
+			return nil, err
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmpName)
+			return nil, err
+		}
+
+		if attempt < trimAttempts {
+			current, err := os.ReadFile(path)
+			if errors.Is(err, os.ErrNotExist) {
+				// Cleared meanwhile; do not resurrect the dumps.
+				os.Remove(tmpName)
+				return lines, nil
+			}
+			if err != nil {
+				os.Remove(tmpName)
+				return nil, err
+			}
+			if !bytes.Equal(current, data) {
+				// Another writer appended; trim its dumps in too.
+				os.Remove(tmpName)
+				data = current
+				continue
+			}
+		}
+
+		if err := os.Rename(tmpName, path); err != nil {
+			os.Remove(tmpName)
+			return nil, err
+		}
+		return lines, nil
+	}
 }
 
 // Count returns how many dumps are stored, without decoding them.

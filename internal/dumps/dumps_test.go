@@ -116,3 +116,89 @@ func TestServerReceivesDumps(t *testing.T) {
 		t.Fatalf("header missing: %v", err)
 	}
 }
+
+func TestTrimFileKeepsAppendsThatLandedAfterTheSnapshot(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(File(root)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for i := 0; i < MaxEntries+5; i++ {
+		fmt.Fprintf(&b, `{"id":"%d","time":"2026-10-13T12:00:00.000+00:00","text":"t%d","html":""}`+"\n", i, i)
+	}
+	if err := os.WriteFile(File(root), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The snapshot List would have read, before another writer appends.
+	snapshot, err := os.ReadFile(File(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A dump lands after the snapshot was taken, as the PHP dump server or
+	// the daemon's agent path can do while List is trimming.
+	if err := Append(root, Entry{ID: "late-1", Text: "appended during trim"}); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err := trimFile(root, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != MaxEntries {
+		t.Fatalf("trimmed to %d lines, want %d", len(lines), MaxEntries)
+	}
+	data, err := os.ReadFile(File(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"id":"late-1"`) {
+		t.Fatal("dump appended after the snapshot was lost by the trim")
+	}
+	if n := strings.Count(string(data), "\n"); n != MaxEntries {
+		t.Fatalf("file holds %d lines, want %d", n, MaxEntries)
+	}
+}
+
+func TestListKeepsConcurrentAppends(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(File(root)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fat := strings.Repeat("x", 8192)
+	var b strings.Builder
+	for i := 0; i < MaxEntries+50; i++ {
+		fmt.Fprintf(&b, `{"id":"seed-%d","time":"2026-10-13T12:00:00.000+00:00","text":"%s","html":""}`+"\n", i, fat)
+	}
+	if err := os.WriteFile(File(root), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const appends = 100
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < appends; i++ {
+			_ = Append(root, Entry{ID: fmt.Sprintf("late-%d", i), Text: fat})
+		}
+	}()
+	for i := 0; i < 10; i++ {
+		if _, err := List(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-done
+	if _, err := List(root); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(File(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < appends; i++ {
+		if !strings.Contains(string(data), fmt.Sprintf(`"id":"late-%d"`, i)) {
+			t.Fatalf("dump late-%d was lost", i)
+		}
+	}
+}
