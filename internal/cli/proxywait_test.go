@@ -43,7 +43,7 @@ func statusDaemon(t *testing.T, statuses ...api.Status) *api.Client {
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return api.NewClient(socket)
+	return api.NewClient(socket, dir)
 }
 
 func proxyWith(state, problem string) api.Status {

@@ -44,7 +44,7 @@ func (s *state) binaries() *binaries.Catalog {
 }
 
 func (s *state) client() *api.Client {
-	return api.NewClient(paths.Socket(s.root))
+	return api.NewClient(paths.Socket(s.root), s.root)
 }
 
 // commit saves the config and asks a running daemon to apply it.

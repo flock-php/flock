@@ -291,7 +291,7 @@ func TestCancelAppThroughTheClient(t *testing.T) {
 	server.Start()
 	t.Cleanup(server.Close)
 
-	client, ctx := NewClient(socket), context.Background()
+	client, ctx := NewClient(socket, root), context.Background()
 	job, err := client.CreateApp(ctx, AppCreate{Name: "gone", ParentDir: parent})
 	if err != nil || job.State != apps.StateRunning {
 		t.Fatalf("CreateApp = %+v, %v", job, err)

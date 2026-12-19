@@ -42,7 +42,7 @@ func newMCPCommand() *cobra.Command {
 			return mcpserver.Run(cmd.Context(), mcpserver.Options{
 				Version: Version,
 				Root:    root,
-				Daemon:  api.NewClient(paths.Socket(root)),
+				Daemon:  api.NewClient(paths.Socket(root), root),
 				Dir:     cwd,
 				Site:    cmp.Or(site, os.Getenv("FLOCK_SITE")),
 			})

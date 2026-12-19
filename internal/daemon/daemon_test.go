@@ -136,7 +136,7 @@ func startDaemon(t *testing.T, root string) *api.Client {
 		<-done
 	})
 
-	client := api.NewClient(paths.Socket(root))
+	client := api.NewClient(paths.Socket(root), root)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := client.Status(context.Background()); err == nil {
@@ -338,7 +338,7 @@ func TestShutdownRequestEndsTheDaemonCleanly(t *testing.T) {
 		<-exited
 	})
 
-	client := api.NewClient(paths.Socket(root))
+	client := api.NewClient(paths.Socket(root), root)
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := client.Status(context.Background()); err == nil {
 			break
@@ -365,7 +365,8 @@ func TestShutdownRequestEndsTheDaemonCleanly(t *testing.T) {
 }
 
 func TestClientReportsDaemonNotRunning(t *testing.T) {
-	client := api.NewClient(paths.Socket(shortTempDir(t)))
+	root := shortTempDir(t)
+	client := api.NewClient(paths.Socket(root), root)
 
 	if _, err := client.Status(context.Background()); !errors.Is(err, api.ErrDaemonNotRunning) {
 		t.Fatalf("want ErrDaemonNotRunning, got %v", err)

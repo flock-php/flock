@@ -499,7 +499,7 @@ const shutdownWait = 30 * time.Second
 // exit also ends its watchdog, and with it the task. It reports whether the daemon exited; the
 // callers end the task and the process afterwards either way, for a daemon that didn't.
 func shutDownDaemon(root string) bool {
-	client := api.NewClient(paths.Socket(root))
+	client := api.NewClient(paths.Socket(root), root)
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
 	defer cancel()
 	status, err := client.Status(ctx)

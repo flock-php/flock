@@ -12,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"sync"
 	"time"
 
 	"flock/internal/binaries"
@@ -456,18 +458,80 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 // Client talks to the daemon over its socket.
 type Client struct {
 	http *http.Client
+	// state is shared with the clients timeout derives, so a refreshed
+	// fallback snapshot reaches every copy.
+	state *clientState
 }
 
-// NewClient creates a client for the daemon listening on socket.
-func NewClient(socket string) *Client {
+// clientState is how a client reaches the daemon: the socket, and the loopback
+// TCP endpoint api.json publishes as the fallback route.
+type clientState struct {
+	socket string
+	root   string
+
+	mu sync.Mutex
+	// host and token are one snapshot of api.json: a restart replaces both
+	// together, so they are only ever replaced together. Empty until api.json
+	// has been read.
+	host  string
+	token string
+}
+
+// fallback returns the current TCP fallback snapshot.
+func (s *clientState) fallback() (host, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.host, s.token
+}
+
+// refresh replaces the fallback snapshot with the one api.json currently
+// publishes. A read failure keeps the snapshot: the file is absent before the
+// daemon first publishes it and briefly while it restarts.
+func (s *clientState) refresh() {
+	info, err := ReadInfo(s.root)
+	if err != nil {
+		return
+	}
+	u, err := url.Parse(info.URL)
+	if err != nil || u.Host == "" || info.Token == "" {
+		return
+	}
+	s.mu.Lock()
+	s.host, s.token = u.Host, info.Token
+	s.mu.Unlock()
+}
+
+// NewClient creates a client for the daemon listening on socket. A process
+// that cannot dial the socket (a Windows MSIX package cannot connect to it,
+// WSAEINVAL) falls back to the loopback TCP address and token api.json
+// publishes for root.
+func NewClient(socket, root string) *Client {
+	state := &clientState{socket: socket, root: root}
+	state.refresh()
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
+			conn, err := d.DialContext(ctx, "unix", socket)
+			if err == nil {
+				return conn, nil
+			}
+			host, _ := state.fallback()
+			if host == "" {
+				// api.json may have appeared since the last look.
+				state.refresh()
+				host, _ = state.fallback()
+			}
+			if host == "" {
+				return nil, err
+			}
+			return d.DialContext(ctx, "tcp", host)
 		},
 	}
 
-	return &Client{http: &http.Client{Transport: transport, Timeout: 5 * time.Second}}
+	return &Client{
+		http:  &http.Client{Transport: transport, Timeout: 5 * time.Second},
+		state: state,
+	}
 }
 
 // Status fetches the daemon status.
@@ -510,7 +574,7 @@ func (c *Client) slow() *Client {
 
 // timeout is the client for requests that may take up to d (installs, switching servers).
 func (c *Client) timeout(d time.Duration) *Client {
-	return &Client{http: &http.Client{Transport: c.http.Transport, Timeout: d}}
+	return &Client{http: &http.Client{Transport: c.http.Transport, Timeout: d}, state: c.state}
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
@@ -538,6 +602,17 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	_, token := c.state.fallback()
+	if token == "" {
+		// api.json may have been published since this client was created:
+		// the MCP server starts with the editor, the daemon only later.
+		c.state.refresh()
+		_, token = c.state.fallback()
+	}
+	if token != "" {
+		// Only the TCP listener checks it; the socket handler ignores the header.
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	client := c.http
 	// A change reloads the daemon, which may start PHP: the first start after an install can take
@@ -547,6 +622,11 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		// The fallback endpoint may be stale: a daemon restart republishes
+		// api.json while long-lived clients (the MCP server's) live on. Reread
+		// it so the next request uses the new endpoint and token. This request
+		// is not replayed: a mutation must not silently land twice.
+		c.state.refresh()
 		var opErr *net.OpError
 		if errors.As(err, &opErr) && opErr.Op == "dial" {
 			return ErrDaemonNotRunning
@@ -556,6 +636,11 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusUnauthorized {
+			// The daemon answered but rejected the token: it restarted and
+			// published a new one. Pick it up for the next request.
+			c.state.refresh()
+		}
 		var body struct {
 			Error string `json:"error"`
 		}
