@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -29,6 +28,11 @@ type Spec struct {
 	Dir        string
 	LogFile    string    // stdout+stderr are appended here
 	StopSignal os.Signal // graceful stop signal; ignored on Windows (see Stop)
+
+	// ManagedLogs says the process manages and rotates its own logs, so the supervisor leaves
+	// its log file alone instead of rotating it (see openLog). It mirrors the catalog's
+	// managed_logs key for services.
+	ManagedLogs bool
 
 	// Tree stops the process's whole tree with it, for launchers (sh, npm) whose children do the
 	// work and hold the port: on unix its process group gets StopSignal, on Windows the job object
@@ -200,6 +204,7 @@ func (p *proc) once() error {
 		return err
 	}
 	defer log.Close()
+	defer watchLog(p.spec.LogFile, p.spec.ManagedLogs)()
 
 	cmd := exec.Command(p.spec.Path, p.spec.Args...)
 	if p.spec.Shell != "" {
@@ -318,20 +323,6 @@ func lastLine(path string) string {
 	}
 	return ""
 }
-
-func openLog(path string) (io.WriteCloser, error) {
-	if path == "" {
-		return nopCloser{io.Discard}, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-}
-
-type nopCloser struct{ io.Writer }
-
-func (nopCloser) Close() error { return nil }
 
 // ShellCommand runs a command line through the platform's shell: /bin/sh -c on unix, cmd.exe on
 // Windows, which gets the line as typed (Go's quoting of arguments isn't cmd's).

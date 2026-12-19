@@ -24,6 +24,10 @@ import (
 
 // Kinds returns the catalog for goos. Every service is listed everywhere; where the manifest has
 // no build of one, its Unavailable says why.
+//
+// ManagedLogs (issue #285): every kind below leaves it false - as launched here, no catalog
+// service rotates its own logs (see the Kind field's comment for the per-service research), so
+// Flock caps and rotates every service's log itself.
 func Kinds(goos string) []*Kind {
 	return []*Kind{
 		mysql(goos),

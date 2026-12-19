@@ -67,6 +67,15 @@ type Kind struct {
 	// Unavailable is why the service isn't offered where the manifest has no build of it.
 	Unavailable string
 
+	// ManagedLogs says the service manages and rotates its own logs as Flock launches it, so
+	// Flock does not rotate its log file. Researched per service for issue #285 (see Kinds):
+	// as launched here, none of the catalog services rotates its own logs - MySQL and MariaDB
+	// write an error log of their own but rotate it only when an operator renames it and runs
+	// FLUSH LOGS, RabbitMQ and MongoDB have rotation settings Flock does not enable (RabbitMQ
+	// is even set to log to the console), and the rest log to stdout with no rotation at all.
+	// A service that gains self-rotation flips this one field.
+	ManagedLogs bool
+
 	// Prepare fixes up an unpacked package (removing what Flock doesn't need) before it is used.
 	Prepare func(dir string) error
 	// Spec prepares the data directory (initialising it the first time) and describes the server.
@@ -156,8 +165,11 @@ type Entry struct {
 	Yanked      string `json:"yanked"`      // why the active build was withdrawn, "" when it wasn't
 	// Port is the configured port, or for a service that isn't installed the one Flock suggests:
 	// the default unless another service has it.
-	Port        int         `json:"port"`
-	DefaultPort int         `json:"default_port"`
+	Port        int `json:"port"`
+	DefaultPort int `json:"default_port"`
+	// ManagedLogs mirrors Kind.ManagedLogs: the service manages its own logs, so Flock does
+	// not rotate its log file.
+	ManagedLogs bool        `json:"managed_logs"`
 	Lines       []LineState `json:"lines"`
 	Job         *Job        `json:"job"`
 }
@@ -295,6 +307,7 @@ func (m *Manager) entry(manifest *binaries.Manifest, k *Kind, cfg *config.Config
 	e := Entry{
 		ID: k.ID, Name: k.Name, Category: k.Category, Description: k.Description,
 		Available: len(offers) > 0, DefaultPort: k.DefaultPort, Lines: []LineState{},
+		ManagedLogs: k.ManagedLogs,
 	}
 	if !e.Available {
 		_, e.Unavailable = m.Available(k)
@@ -877,7 +890,7 @@ func Spec(root string, k *Kind, x config.Extra) (supervisor.Spec, error) {
 	if err != nil {
 		return supervisor.Spec{}, err
 	}
-	spec.Name, spec.LogFile = k.ID, p.Log
+	spec.Name, spec.LogFile, spec.ManagedLogs = k.ID, p.Log, k.ManagedLogs
 	return spec, nil
 }
 
