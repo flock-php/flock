@@ -88,13 +88,18 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		Socket:     value("DB_SOCKET"),
 	}
 	s.Port, _ = strconv.Atoi(value("DB_PORT"))
-	for _, key := range urlKeys(dir, s.Connection) {
-		if v := value(key); v != "" {
+	keys, fromConfig := urlKeys(dir, s.Connection)
+	for _, key := range keys {
+		v, ok := get(key)
+		if v != "" {
 			s.URLKey, s.URL = key, v
 			if err := s.applyURL(); err != nil {
 				return Settings{}, err
 			}
 			break
+		}
+		if ok && fromConfig {
+			break // env('A', env('B')) is A's value when A is set, even empty
 		}
 	}
 	if s.Port == 0 {
@@ -119,15 +124,16 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 	return s, nil
 }
 
-// urlKeys are the variables the project's config/database.php reads the URL of connection from:
-// DB_URL since Laravel 11, DATABASE_URL before, none when it reads neither; both, in the order
-// Laravel tries them, for env('DATABASE_URL', env('DB_URL')). Only that connection's
-// entry counts, comments aside; the whole file when it has no such entry. Without the file,
-// DB_URL, else DATABASE_URL.
-func urlKeys(dir, connection string) []string {
+// urlKeys are the variables the project's config/database.php reads the URL of connection from,
+// in its 'url' value: DB_URL since Laravel 11, DATABASE_URL before, none when it reads neither;
+// both, in the order Laravel tries them, for env('DATABASE_URL', env('DB_URL')). Only that
+// connection's entry counts, comments aside; the whole file when it has no such entry. fromConfig
+// tells that config/database.php says so: then the first of them that is set is the URL, even
+// empty, as in Laravel's env(). Without the file, DB_URL, else DATABASE_URL, the first not empty.
+func urlKeys(dir, connection string) (keys []string, fromConfig bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "config", "database.php"))
 	if err != nil {
-		return []string{"DB_URL", "DATABASE_URL"}
+		return []string{"DB_URL", "DATABASE_URL"}, false
 	}
 	code := phpCode(string(data))
 	if connections := arrayEntry(code, 0, "connections"); connections != "" && connection != "" {
@@ -135,7 +141,7 @@ func urlKeys(dir, connection string) []string {
 			code = entry
 		}
 	}
-	return envKeys(code, []string{"DB_URL", "DATABASE_URL"})
+	return urlEnvKeys(code, []string{"DB_URL", "DATABASE_URL"}), true
 }
 
 // readDotenv reads the dotenv file Laravel loads: .env.<APP_ENV> when APP_ENV is set and that

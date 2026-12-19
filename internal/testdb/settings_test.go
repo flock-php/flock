@@ -310,6 +310,8 @@ return [
             /* 'url' => env('DB_URL'), */
             'url' => env ( "DATABASE_URL" ),
             'search_path' => 'public', # [not a bracket
+            'note' => "set env('DB_URL') to override",
+            'options' => [env('DB_URL')],
         ),
     ],
 ];`
@@ -324,11 +326,32 @@ return [
 		"mariadb": {"DATABASE_URL", "DB_URL"}, // the outer call first, as Laravel tries them
 		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside, in order
 	} {
-		if got := urlKeys(dir, connection); !slices.Equal(got, want) {
+		if got, _ := urlKeys(dir, connection); !slices.Equal(got, want) {
 			t.Errorf("urlKeys(%s) = %v, want %v", connection, got, want)
 		}
 	}
-	if got := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(got, []string{"DB_URL", "DATABASE_URL"}) {
+	if got, fromConfig := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(got, []string{"DB_URL", "DATABASE_URL"}) || fromConfig {
 		t.Errorf("without config/database.php: %v", got)
+	}
+}
+
+func TestReadSettingsEmptyOuterURL(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DATABASE_URL', env('DB_URL'))]]];`)
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=shared\nDATABASE_URL=\nDB_URL=sqlite:///unused.db\n")
+
+	// DATABASE_URL is set, empty: Laravel takes it, so no URL, not DB_URL.
+	s, _ := ReadSettings(dir, "", env(nil))
+	if s.Connection != "pgsql" || s.Database != "shared" || s.URLKey != "" {
+		t.Fatalf("empty DATABASE_URL: %+v", s)
+	}
+
+	// Unset, the default is DB_URL.
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_URL=sqlite:///unused.db\n")
+	if s, _ = ReadSettings(dir, "", env(nil)); s.URLKey != "DB_URL" || s.Connection != "sqlite" {
+		t.Fatalf("unset DATABASE_URL: %+v", s)
 	}
 }
