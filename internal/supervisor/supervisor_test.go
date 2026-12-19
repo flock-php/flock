@@ -232,3 +232,34 @@ func TestReplacementStartsOnlyAfterItsPredecessorStopped(t *testing.T) {
 		t.Fatalf("replacement started before its predecessor stopped, log:\n%s", readFile(log))
 	}
 }
+
+func TestReplacementDoesNotWaitForTheRestOfItsBatch(t *testing.T) {
+	entered := make(chan string, 1)
+	s := New()
+	t.Cleanup(s.StopAll)
+	release, unblock := newRelease(t)
+	s.Ensure(Spec{Name: "a", Path: "/bin/sleep", Args: []string{"60"}})
+	s.Ensure(Spec{Name: "b", Path: "/bin/sleep", Args: []string{"60"}, Stop: blockingStop(entered, "b", release)})
+	waitFor(t, func() bool { st := s.Status(); return len(st) == 2 && st[0].Up && st[1].Up })
+
+	s.mu.Lock()
+	a := s.procs["a"]
+	s.mu.Unlock()
+	retained := make(chan struct{})
+	go func() { s.Retain(nil); close(retained) }()
+	<-entered
+	<-a.done
+
+	// a has stopped while b is still stopping: a's replacement starts without waiting for b.
+	within(t, "Ensure", 2*time.Second, func() {
+		if !s.Ensure(Spec{Name: "a", Path: "/bin/sleep", Args: []string{"60"}}) {
+			t.Error("Ensure reported no start")
+		}
+	})
+
+	unblock()
+	<-retained
+	if got := s.Running(); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("want [a], got %v", got)
+	}
+}

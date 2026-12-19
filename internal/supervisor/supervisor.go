@@ -52,11 +52,8 @@ func same(a, b Spec) bool {
 
 // Supervisor manages a set of named processes.
 type Supervisor struct {
-	mu    sync.Mutex
-	procs map[string]*proc
-	// stopping holds the processes taken out of procs that are still being halted. They are
-	// halted with mu released, so a slow stop doesn't hold up Status and the others; a
-	// replacement under the same name waits for its predecessor here before it starts.
+	mu       sync.Mutex
+	procs    map[string]*proc
 	stopping map[string]*proc
 }
 
@@ -104,6 +101,10 @@ func (s *Supervisor) Ensure(spec Spec) bool {
 			s.mu.Unlock()
 			<-p.done
 			s.mu.Lock()
+			// A batch Retain only clears its entries once the whole batch has stopped.
+			if s.stopping[spec.Name] == p {
+				delete(s.stopping, spec.Name)
+			}
 			continue
 		}
 		break
