@@ -81,6 +81,48 @@ func TestExtractKeepsLinksInside(t *testing.T) {
 	}
 }
 
+func TestUnpackedEntryLimit(t *testing.T) {
+	u := new(unpacked)
+	for range maxEntries {
+		if err := u.entry(); err != nil {
+			t.Fatalf("entry %d of %d refused: %v", u.entries, maxEntries, err)
+		}
+	}
+	if err := u.entry(); err == nil || !strings.Contains(err.Error(), "entries") {
+		t.Fatalf("expected the entry past the limit to be refused, got %v", err)
+	}
+}
+
+func TestWriteFileStopsAtTheTotalLimit(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "f")
+	// Two bytes left of the total: a two-byte file fits exactly, a longer one does not,
+	// and the count carries across files.
+	u := &unpacked{bytes: maxBytes - 2}
+	if err := writeFile(target, strings.NewReader("ab"), 0o644, u); err != nil {
+		t.Fatalf("a file landing exactly on the limit was refused: %v", err)
+	}
+	if u.bytes != maxBytes {
+		t.Fatalf("counted %d bytes, want %d", u.bytes, maxBytes)
+	}
+	if err := writeFile(target, strings.NewReader("c"), 0o644, u); err == nil ||
+		!strings.Contains(err.Error(), "unpacks to more than") {
+		t.Fatalf("expected the file past the total to be refused, got %v", err)
+	}
+}
+
+func TestWriteFileCountsAcrossFiles(t *testing.T) {
+	dir := t.TempDir()
+	u := new(unpacked)
+	for _, name := range []string{"a", "b"} {
+		if err := writeFile(filepath.Join(dir, name), strings.NewReader("data"), 0o644, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u.bytes != 8 {
+		t.Fatalf("counted %d bytes, want 8", u.bytes)
+	}
+}
+
 func TestExtractLinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("making a symlink needs a privilege on Windows")

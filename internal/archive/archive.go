@@ -20,16 +20,40 @@ func IsArchive(file string) bool {
 	return strings.HasSuffix(base, ".zip") || strings.HasSuffix(base, ".tar.gz") || strings.HasSuffix(base, ".tgz")
 }
 
+// Extraction stops at these totals. An archive is data from elsewhere, and one built to
+// expand without bound would fill the disk; both limits sit far above any real package
+// (the largest, a full database or PHP build, is a few hundred megabytes across a few
+// thousand files), so only a crafted archive reaches them.
+const (
+	maxEntries = 100_000
+	maxBytes   = 4 << 30 // 4 GiB unpacked, in total
+)
+
+// unpacked counts what one Extract call has written, against the limits above.
+type unpacked struct {
+	entries int
+	bytes   int64
+}
+
+func (u *unpacked) entry() error {
+	u.entries++
+	if u.entries > maxEntries {
+		return fmt.Errorf("archive has more than %d entries", maxEntries)
+	}
+	return nil
+}
+
 // Extract unpacks a .zip, .tar.gz or .tgz into dir and drops the archive's single top-level
 // directory when it has one. Entries that would leave dir are refused.
 func Extract(file, dir string) error {
 	base := strings.ToLower(filepath.Base(file))
+	u := new(unpacked)
 	var err error
 	switch {
 	case strings.HasSuffix(base, ".zip"):
-		err = unzip(file, dir)
+		err = unzip(file, dir, u)
 	case strings.HasSuffix(base, ".tar.gz"), strings.HasSuffix(base, ".tgz"):
-		err = untar(file, dir)
+		err = untar(file, dir, u)
 	default:
 		return fmt.Errorf("%s is not a .zip or .tar.gz", filepath.Base(file))
 	}
@@ -114,7 +138,7 @@ func linkTarget(dir, name, linkname string) error {
 	return nil
 }
 
-func untar(file, dir string) error {
+func untar(file, dir string, u *unpacked) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -133,6 +157,9 @@ func untar(file, dir string) error {
 		if err != nil {
 			return err
 		}
+		if err := u.entry(); err != nil {
+			return err
+		}
 		target, err := safeJoin(dir, h.Name)
 		if err != nil {
 			return err
@@ -144,7 +171,7 @@ func untar(file, dir string) error {
 		case tar.TypeDir:
 			err = os.MkdirAll(target, 0o755)
 		case tar.TypeReg:
-			err = writeFile(target, tr, os.FileMode(h.Mode).Perm()|0o600)
+			err = writeFile(target, tr, os.FileMode(h.Mode).Perm()|0o600, u)
 		case tar.TypeSymlink:
 			if err = linkTarget(dir, h.Name, h.Linkname); err != nil {
 				return err
@@ -168,13 +195,16 @@ func untar(file, dir string) error {
 	}
 }
 
-func unzip(file, dir string) error {
+func unzip(file, dir string, u *unpacked) error {
 	zr, err := zip.OpenReader(file)
 	if err != nil {
 		return err
 	}
 	defer zr.Close()
 	for _, f := range zr.File {
+		if err := u.entry(); err != nil {
+			return err
+		}
 		target, err := safeJoin(dir, f.Name)
 		if err != nil {
 			return err
@@ -193,7 +223,7 @@ func unzip(file, dir string) error {
 		if mode&0o111 == 0 && strings.HasSuffix(strings.ToLower(f.Name), ".exe") {
 			mode |= 0o755
 		}
-		err = writeFile(target, rc, mode)
+		err = writeFile(target, rc, mode, u)
 		rc.Close()
 		if err != nil {
 			return err
@@ -202,7 +232,7 @@ func unzip(file, dir string) error {
 	return nil
 }
 
-func writeFile(target string, r io.Reader, mode os.FileMode) error {
+func writeFile(target string, r io.Reader, mode os.FileMode, u *unpacked) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
@@ -210,9 +240,17 @@ func writeFile(target string, r io.Reader, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, r); err != nil {
+	// One byte past what is left of the total, so a file that lands exactly on the limit
+	// still counts as inside it and only a real overrun is refused.
+	n, err := io.Copy(out, io.LimitReader(r, maxBytes-u.bytes+1))
+	u.bytes += n
+	if err != nil {
 		out.Close()
 		return err
+	}
+	if u.bytes > maxBytes {
+		out.Close()
+		return fmt.Errorf("archive unpacks to more than %d GiB", maxBytes>>30)
 	}
 	return out.Close()
 }
