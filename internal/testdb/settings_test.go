@@ -339,10 +339,13 @@ return [
 	}
 }
 
+// varKeys are the variables of vars, each once, in order.
 func varKeys(vars []urlVar) []string {
 	var keys []string
 	for _, v := range vars {
-		keys = append(keys, v.Key)
+		if !slices.Contains(keys, v.Key) {
+			keys = append(keys, v.Key)
+		}
 	}
 	return keys
 }
@@ -361,11 +364,24 @@ func TestReadSettingsEmptyURLOrElse(t *testing.T) {
 		`env('DATABASE_URL', env('DB_URL')) ?: env('X')`:          "",
 		// ?? only goes on when it is unset.
 		`env('DATABASE_URL') ?? env('DB_URL')`: "",
+		// Spaced, and around parentheses, it is still ?:; a full ternary isn't.
+		`env('DATABASE_URL') ? : env('DB_URL')`:          "DB_URL",
+		`(env('DATABASE_URL')) ?: env('DB_URL')`:         "DB_URL",
+		`env('DATABASE_URL') ? env('X') : env('DB_URL')`: "",
+		// A repeated call stops at its empty value, before its own default.
+		`env('DATABASE_URL') ?: env('DATABASE_URL', env('DB_URL'))`: "",
 	} {
 		write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => `+config+`]]];`)
 		if s, err := ReadSettings(dir, "", env(nil)); err != nil || s.URLKey != want {
 			t.Errorf("%s: %+v, %v, want the URL from %q", config, s, err, want)
 		}
+	}
+
+	// Unset, the repeated call's default is DB_URL.
+	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DATABASE_URL') ?: env('DATABASE_URL', env('DB_URL'))]]];`)
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_URL=pgsql://127.0.0.1/shared\n")
+	if s, err := ReadSettings(dir, "", env(nil)); err != nil || s.URLKey != "DB_URL" {
+		t.Errorf("unset DATABASE_URL, repeated: %+v, %v", s, err)
 	}
 }
 

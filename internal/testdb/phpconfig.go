@@ -108,7 +108,9 @@ func urlEnvKeys(code string, keys []string) []urlVar {
 		valueStart := end + 1 + arrow[1]
 		stop := valueEnd(code, valueStart)
 		for _, call := range envCalls(code[:stop], valueStart) {
-			if slices.Contains(keys, call.key) && !slices.ContainsFunc(calls, func(c envCall) bool { return c.key == call.key }) {
+			// Every call counts, repeated ones too: env('A') ?: env('A', env('B')) stops at the
+			// second A when A is set but empty.
+			if slices.Contains(keys, call.key) {
 				calls = append(calls, call)
 			}
 		}
@@ -193,10 +195,24 @@ func envCalls(code string, from int) []envCall {
 		}
 		start := len(prefix)
 		closing := closingParen(code, open)
-		follows := strings.TrimLeft(code[min(closing+1, len(code)):], " \t\n\r")
-		calls = append(calls, envCall{key: literal, start: start, end: closing, orElse: strings.HasPrefix(follows, "?:")})
+		calls = append(calls, envCall{key: literal, start: start, end: closing, orElse: shortTernary(code[min(closing+1, len(code)):])})
 	}
 	return calls
+}
+
+// shortTernary tells that code, which follows a call, goes on with ?:, spaces between ? and :
+// included, past the parentheses around the call: (env('A')) ? : env('B'). A full ternary,
+// env('A') ? x : y, and ?? don't count.
+func shortTernary(code string) bool {
+	for {
+		code = strings.TrimLeft(code, " \t\n\r")
+		if !strings.HasPrefix(code, ")") {
+			break
+		}
+		code = code[1:]
+	}
+	rest, ok := strings.CutPrefix(code, "?")
+	return ok && strings.HasPrefix(strings.TrimLeft(rest, " \t\n\r"), ":")
 }
 
 // closingParen is where the parenthesis opened at open closes, strings and nested brackets

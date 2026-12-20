@@ -134,7 +134,7 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 // both, in the order Laravel tries them, for env('DATABASE_URL', env('DB_URL')). Only that
 // connection's entry counts, comments aside; the whole file when it has no such entry. fromConfig
 // tells that config/database.php says so: then the first of them that is set is the URL, even
-// empty, as in Laravel's env(), unless ?: follows its call. Without the file, DB_URL, else DATABASE_URL, the first not empty.
+// empty, as in Laravel's env(), unless ?: follows its call. A variable read twice is listed twice. Without the file, DB_URL, else DATABASE_URL, the first not empty.
 func urlKeys(dir, connection string) (vars []urlVar, fromConfig bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "config", "database.php"))
 	if err != nil {
