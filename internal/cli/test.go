@@ -119,12 +119,12 @@ func testOnOwnDatabase(cmd *cobra.Command, keep bool, args []string) (int, error
 	if run != nil {
 		defer closeTestDatabase(ctx, run, keep, stderr)
 		env = append(env, "DB_DATABASE="+run.Name)
-		if settings.URLKey != "" {
-			u, err := settings.WithDatabase(run.Name)
+		for _, v := range settings.URLs {
+			u, err := v.WithDatabase(run.Name)
 			if err != nil {
-				return 0, fmt.Errorf("%s: %w", settings.URLKey, err)
+				return 0, fmt.Errorf("%s: %w", v.Key, err)
 			}
-			env = append(env, settings.URLKey+"="+u)
+			env = append(env, v.Key+"="+u)
 		}
 		lock = run.Lock()
 	}

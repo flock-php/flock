@@ -25,10 +25,10 @@ type Settings struct {
 	Database   string
 	// Socket is DB_SOCKET, which MySQL and MariaDB connect through instead of the host and port.
 	Socket string
-	// URLKey is the variable with the connection's URL (DB_URL, or DATABASE_URL before Laravel 11),
-	// "" without one; URL is its value. Laravel takes the URL's driver, host, port and database
-	// over the other settings, so the run's database has to go in it too.
-	URLKey, URL string
+	// URLs are the connection URLs that are set, DB_URL and DATABASE_URL (Laravel 11's and the one
+	// before), in that order. Laravel takes a URL's driver, host, port and database over the
+	// other settings, so the run's database goes in each: one the app doesn't read changes nothing.
+	URLs []URL
 	// Fixed names a setting phpunit.xml sets in <server>, which Laravel reads before the
 	// environment: then the run's database can't be handed to the tests.
 	Fixed string
@@ -88,29 +88,33 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		Socket:     value("DB_SOCKET"),
 	}
 	s.Port, _ = strconv.Atoi(value("DB_PORT"))
-	vars, fromConfig := urlKeys(dir, s.Connection)
-	for i := 0; i < len(vars); {
-		v, ok := get(vars[i].Key)
-		if v != "" {
-			s.URLKey, s.URL = vars[i].Key, v
-			if err := s.applyURL(); err != nil {
-				return Settings{}, err
-			}
-			break
+	discrete := s
+	for _, key := range urlKeys {
+		v := value(key)
+		if v == "" {
+			continue
 		}
-		switch {
-		case !ok || !fromConfig:
-			i++ // unset: its default, else the next one
-		case vars[i].OrElse:
-			i = vars[i].Next // env('A') ?: env('B') goes on when A is empty
-		default:
-			i = len(vars) // env('A', env('B')) is A's value when A is set, even empty
+		u := URL{Key: key, Value: v}
+		with := discrete
+		if err := with.applyURL(u); err != nil {
+			return Settings{}, err
 		}
+		if len(s.URLs) == 0 {
+			with.URLs = s.URLs
+			s = with
+		} else if !with.sameServer(s) {
+			return Settings{}, fmt.Errorf("%s and %s point to different database servers, so flock test can't tell which one the tests use: unset the one config/database.php doesn't read", s.URLs[0].Key, key)
+		}
+		s.URLs = append(s.URLs, u)
 	}
 	if s.Port == 0 {
 		s.Port = dbserver.DefaultPort(s.Connection)
 	}
-	for _, key := range []string{"DB_DATABASE", s.URLKey} {
+	fixed := []string{"DB_DATABASE"}
+	for _, u := range s.URLs {
+		fixed = append(fixed, u.Key)
+	}
+	for _, key := range fixed {
 		if phpunit[key].server {
 			s.Fixed = key
 		}
@@ -129,24 +133,23 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 	return s, nil
 }
 
-// urlKeys are the variables the project's config/database.php reads the URL of connection from,
-// in its 'url' value: DB_URL since Laravel 11, DATABASE_URL before, none when it reads neither;
-// both, in the order Laravel tries them, for env('DATABASE_URL', env('DB_URL')). Only that
-// connection's entry counts, comments aside; the whole file when it has no such entry. fromConfig
-// tells that config/database.php says so: then the first of them that is set is the URL, even
-// empty, as in Laravel's env(), unless ?: follows its call. A variable read twice is listed twice. Without the file, DB_URL, else DATABASE_URL, the first not empty.
-func urlKeys(dir, connection string) (vars []urlVar, fromConfig bool) {
-	data, err := os.ReadFile(filepath.Join(dir, "config", "database.php"))
-	if err != nil {
-		return []urlVar{{Key: "DB_URL"}, {Key: "DATABASE_URL"}}, false
-	}
-	code := phpCode(string(data))
-	if connections := arrayEntry(code, 0, "connections"); connections != "" && connection != "" {
-		if entry := arrayEntry(connections, 0, connection); entry != "" {
-			code = entry
+// urlKeys are the variables a Laravel project reads its database URL from: DB_URL since Laravel
+// 11, DATABASE_URL before.
+var urlKeys = []string{"DB_URL", "DATABASE_URL"}
+
+// A URL is a database URL variable and its value.
+type URL struct{ Key, Value string }
+
+// sameServer reports whether s and o reach the same database server.
+func (s Settings) sameServer(o Settings) bool {
+	port := func(x Settings) int {
+		if x.Port == 0 {
+			return dbserver.DefaultPort(x.Connection)
 		}
+		return x.Port
 	}
-	return urlEnvKeys(code, []string{"DB_URL", "DATABASE_URL"}), true
+	sameHost := s.Host == o.Host || (dbserver.IsLocal(s.Host) && dbserver.IsLocal(o.Host))
+	return s.Connection == o.Connection && sameHost && port(s) == port(o) && s.Socket == o.Socket
 }
 
 // readDotenv reads the dotenv file Laravel loads: .env.<APP_ENV> when APP_ENV is set and that
@@ -170,10 +173,10 @@ var pdoDrivers = map[string]string{"mysql2": "mysql", "postgres": "pgsql", "post
 
 // applyURL takes the URL's driver, host, port and database over the other settings, then its
 // query's, as Laravel's ConfigurationUrlParser does.
-func (s *Settings) applyURL() error {
-	u, err := url.Parse(s.URL)
+func (s *Settings) applyURL(v URL) error {
+	u, err := url.Parse(v.Value)
 	if err != nil {
-		return fmt.Errorf("%s: %w", s.URLKey, err)
+		return fmt.Errorf("%s: %w", v.Key, err)
 	}
 	if driver := u.Scheme; driver != "" {
 		if alias, ok := pdoDrivers[driver]; ok {
@@ -223,10 +226,10 @@ func (s *Settings) applyURL() error {
 	return nil
 }
 
-// WithDatabase is the connection's URL with database name in it, in its path and in its query's
-// database when it has one; the rest stays as it was.
-func (s Settings) WithDatabase(name string) (string, error) {
-	u, err := url.Parse(s.URL)
+// WithDatabase is the URL with database name in it, in its path and in its query's database when
+// it has one; the rest stays as it was.
+func (v URL) WithDatabase(name string) (string, error) {
+	u, err := url.Parse(v.Value)
 	if err != nil {
 		return "", err
 	}

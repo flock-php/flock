@@ -3,7 +3,8 @@ package testdb
 import (
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestReadSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Settings{Connection: "pgsql", Host: "127.0.0.1", Port: 5433, Database: "acme_testing"}
-	if s != want {
+	if !reflect.DeepEqual(s, want) {
 		t.Fatalf("got %+v, want %+v", s, want)
 	}
 	if !s.Local() {
@@ -124,10 +125,10 @@ func TestReadSettingsURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The URL's driver, host, port and database win, as in Laravel.
-	if s.Connection != "pgsql" || s.Host != "localhost" || s.Port != 5433 || s.Database != "acme_dev" || s.URLKey != "DB_URL" {
+	if s.Connection != "pgsql" || s.Host != "localhost" || s.Port != 5433 || s.Database != "acme_dev" || len(s.URLs) != 1 || s.URLs[0].Key != "DB_URL" {
 		t.Fatalf("got %+v", s)
 	}
-	u, err := s.WithDatabase("acme_dev_testing_p7")
+	u, err := s.URLs[0].WithDatabase("acme_dev_testing_p7")
 	if err != nil || u != "postgresql://postgres@localhost:5433/acme_dev_testing_p7?sslmode=disable" {
 		t.Fatalf("WithDatabase: %q, %v", u, err)
 	}
@@ -139,7 +140,7 @@ func TestReadSettingsURL(t *testing.T) {
 	if s.Database != "shared" {
 		t.Fatalf("query database: %+v", s)
 	}
-	u, _ = s.WithDatabase("run")
+	u, _ = s.URLs[0].WithDatabase("run")
 	if u != "pgsql://127.0.0.1/run?database=run&sslmode=disable" {
 		t.Fatalf("WithDatabase with a query database: %q", u)
 	}
@@ -148,7 +149,7 @@ func TestReadSettingsURL(t *testing.T) {
 	dir = t.TempDir()
 	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=acme\nDATABASE_URL=postgres://127.0.0.1\n")
 	s, _ = ReadSettings(dir, "", env(nil))
-	if s.URLKey != "DATABASE_URL" || s.Database != "acme" || s.Port != 5432 {
+	if len(s.URLs) != 1 || s.URLs[0].Key != "DATABASE_URL" || s.Database != "acme" || s.Port != 5432 {
 		t.Fatalf("got %+v", s)
 	}
 }
@@ -269,26 +270,6 @@ func TestReadSettingsDotenvReferences(t *testing.T) {
 	}
 }
 
-func TestReadSettingsURLKeyTheConfigReads(t *testing.T) {
-	dir := t.TempDir()
-	// A DATABASE_URL left from before Laravel 11, which reads DB_URL only.
-	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=shared\nDATABASE_URL=sqlite:///unused.db\n")
-	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DB_URL')]]];`)
-	s, _ := ReadSettings(dir, "", env(nil))
-	if s.Connection != "pgsql" || s.Database != "shared" || s.URLKey != "" {
-		t.Fatalf("Laravel 11: %+v", s)
-	}
-
-	// Laravel 10's config reads DATABASE_URL.
-	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env("DATABASE_URL")]]];`)
-	if s, _ = ReadSettings(dir, "", env(nil)); s.URLKey != "DATABASE_URL" || s.Connection != "sqlite" {
-		t.Fatalf("Laravel 10: %+v", s)
-	}
-}
-
 func TestReadSettingsCommentWithoutSpace(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, ".env", "DB_CONNECTION=pgsql#prod\nDB_DATABASE=\"acme#1\"\n")
@@ -297,111 +278,26 @@ func TestReadSettingsCommentWithoutSpace(t *testing.T) {
 	}
 }
 
-func TestURLKeys(t *testing.T) {
-	config := `<?php
-// 'url' => env('DATABASE_URL'), in a comment
-return [
-    'default' => env('DB_CONNECTION', 'sqlite'),
-    'connections' => [
-        'mysql' => ['driver' => 'mysql', 'url' => env('DB_URL')],
-        'mariadb' => ['driver' => 'mariadb', 'url' => env('DATABASE_URL', env('DB_URL'))],
-        'pgsql' => array(
-            'driver' => 'pgsql',
-            /* 'url' => env('DB_URL'), */
-            'url' => env ( "DATABASE_URL" ),
-            'search_path' => 'public', # [not a bracket
-            'note' => "set env('DB_URL') to override",
-            'options' => [env('DB_URL')],
-        ),
-        'global' => ['url' => \env('DATABASE_URL'), 'other' => Foo\env('DB_URL')],
-        'partial' => ['url' => env('DB_URL' . '_PRIMARY', env('DATABASE_URL'))],
-    ],
-];`
+func TestReadSettingsBothURLs(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
-		t.Fatal(err)
+	// Both on the same server: each gets the run's database, whichever the app reads.
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_URL=pgsql://localhost/acme\nDATABASE_URL=postgres://127.0.0.1:5432/legacy\n")
+	s, err := ReadSettings(dir, "", env(nil))
+	if err != nil || len(s.URLs) != 2 || s.URLs[0].Key != "DB_URL" || s.URLs[1].Key != "DATABASE_URL" || s.Database != "acme" {
+		t.Fatalf("same server: %+v, %v", s, err)
 	}
-	write(t, dir, "config/database.php", config)
-	for connection, want := range map[string][]string{
-		"pgsql":   {"DATABASE_URL"},
-		"mysql":   {"DB_URL"},
-		"mariadb": {"DATABASE_URL", "DB_URL"}, // the outer call first, as Laravel tries them
-		"global":  {"DATABASE_URL"},           // \env() is env(), Foo\env() isn't
-		"partial": {"DATABASE_URL"},           // env('DB_URL' . '_PRIMARY') doesn't read DB_URL
-		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside, in order
-	} {
-		if got, _ := urlKeys(dir, connection); !slices.Equal(varKeys(got), want) {
-			t.Errorf("urlKeys(%s) = %v, want %v", connection, got, want)
+
+	// An empty one doesn't count.
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=shared\nDATABASE_URL=\n")
+	if s, err = ReadSettings(dir, "", env(nil)); err != nil || len(s.URLs) != 0 || s.Database != "shared" {
+		t.Fatalf("empty: %+v, %v", s, err)
+	}
+
+	// On different servers, which one the tests use can't be told.
+	for _, other := range []string{"sqlite:///unused.db", "pgsql://127.0.0.1:5433/acme", "pgsql://db.example/acme"} {
+		write(t, dir, ".env", "DB_URL=pgsql://127.0.0.1/acme\nDATABASE_URL="+other+"\n")
+		if _, err := ReadSettings(dir, "", env(nil)); err == nil || !strings.Contains(err.Error(), "different database servers") {
+			t.Errorf("DATABASE_URL=%s: %v", other, err)
 		}
-	}
-	if got, fromConfig := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(varKeys(got), []string{"DB_URL", "DATABASE_URL"}) || fromConfig {
-		t.Errorf("without config/database.php: %v", got)
-	}
-}
-
-// varKeys are the variables of vars, each once, in order.
-func varKeys(vars []urlVar) []string {
-	var keys []string
-	for _, v := range vars {
-		if !slices.Contains(keys, v.Key) {
-			keys = append(keys, v.Key)
-		}
-	}
-	return keys
-}
-
-func TestReadSettingsEmptyURLOrElse(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDATABASE_URL=\nDB_URL=pgsql://127.0.0.1/shared\n")
-	for config, want := range map[string]string{
-		// ?: goes on when DATABASE_URL is empty.
-		`env('DATABASE_URL') ?: env('DB_URL')`: "DB_URL",
-		// Also past the defaults of the call it follows: DATABASE_URL set, empty, is its value.
-		`env('DATABASE_URL', env('LEGACY_URL')) ?: env('DB_URL')`: "DB_URL",
-		`env('DATABASE_URL', env('DB_URL')) ?: env('X')`:          "",
-		// ?? only goes on when it is unset.
-		`env('DATABASE_URL') ?? env('DB_URL')`: "",
-		// Spaced, and around parentheses, it is still ?:; a full ternary isn't.
-		`env('DATABASE_URL') ? : env('DB_URL')`:          "DB_URL",
-		`(env('DATABASE_URL')) ?: env('DB_URL')`:         "DB_URL",
-		`env('DATABASE_URL') ? env('X') : env('DB_URL')`: "",
-		// A repeated call stops at its empty value, before its own default.
-		`env('DATABASE_URL') ?: env('DATABASE_URL', env('DB_URL'))`: "",
-	} {
-		write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => `+config+`]]];`)
-		if s, err := ReadSettings(dir, "", env(nil)); err != nil || s.URLKey != want {
-			t.Errorf("%s: %+v, %v, want the URL from %q", config, s, err, want)
-		}
-	}
-
-	// Unset, the repeated call's default is DB_URL.
-	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DATABASE_URL') ?: env('DATABASE_URL', env('DB_URL'))]]];`)
-	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_URL=pgsql://127.0.0.1/shared\n")
-	if s, err := ReadSettings(dir, "", env(nil)); err != nil || s.URLKey != "DB_URL" {
-		t.Errorf("unset DATABASE_URL, repeated: %+v, %v", s, err)
-	}
-}
-
-func TestReadSettingsEmptyOuterURL(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => env('DATABASE_URL', env('DB_URL'))]]];`)
-	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_DATABASE=shared\nDATABASE_URL=\nDB_URL=sqlite:///unused.db\n")
-
-	// DATABASE_URL is set, empty: Laravel takes it, so no URL, not DB_URL.
-	s, _ := ReadSettings(dir, "", env(nil))
-	if s.Connection != "pgsql" || s.Database != "shared" || s.URLKey != "" {
-		t.Fatalf("empty DATABASE_URL: %+v", s)
-	}
-
-	// Unset, the default is DB_URL.
-	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_URL=sqlite:///unused.db\n")
-	if s, _ = ReadSettings(dir, "", env(nil)); s.URLKey != "DB_URL" || s.Connection != "sqlite" {
-		t.Fatalf("unset DATABASE_URL: %+v", s)
 	}
 }
