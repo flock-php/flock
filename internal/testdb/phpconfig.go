@@ -75,11 +75,22 @@ func arrayEntry(code string, from int, key string) string {
 	return ""
 }
 
+// A urlVar is a variable a 'url' value reads with env().
+type urlVar struct {
+	Key string
+	// OrElse tells that an empty value falls through to the next variable, as in
+	// env('A') ?: env('B'); with env('A', env('B')), A set but empty is the URL.
+	OrElse bool
+	// Next is the index of the variable tried after this one when it is set but empty and
+	// OrElse: the first one past its call, its own defaults aside.
+	Next int
+}
+
 // urlEnvKeys are the variables among keys that the 'url' values in code read with env(), in the
 // order the calls appear: an outer call before the one in its default (env('A', env('B'))), which
 // is the order Laravel tries them in. Text in strings, and other values, don't count.
-func urlEnvKeys(code string, keys []string) []string {
-	var found []string
+func urlEnvKeys(code string, keys []string) []urlVar {
+	var calls []envCall
 	for i := 0; i < len(code); i++ {
 		if code[i] != '\'' && code[i] != '"' {
 			continue
@@ -95,15 +106,29 @@ func urlEnvKeys(code string, keys []string) []string {
 			continue
 		}
 		valueStart := end + 1 + arrow[1]
-		value := code[valueStart:valueEnd(code, valueStart)]
-		for _, key := range envCalls(value) {
-			if slices.Contains(keys, key) && !slices.Contains(found, key) {
-				found = append(found, key)
+		stop := valueEnd(code, valueStart)
+		for _, call := range envCalls(code[:stop], valueStart) {
+			if slices.Contains(keys, call.key) && !slices.ContainsFunc(calls, func(c envCall) bool { return c.key == call.key }) {
+				calls = append(calls, call)
 			}
 		}
-		i = valueStart + len(value) - 1
+		i = stop - 1
 	}
-	return found
+
+	vars := make([]urlVar, len(calls))
+	for i, call := range calls {
+		next := len(calls)
+		for j := i + 1; j < len(calls); j++ {
+			if calls[j].start > call.end {
+				next = j
+				break
+			}
+		}
+		// A default inside a call whose value falls through on empty falls through with it.
+		orElse := slices.ContainsFunc(calls, func(c envCall) bool { return c.orElse && c.start <= call.start && call.end <= c.end })
+		vars[i] = urlVar{Key: call.key, OrElse: orElse, Next: next}
+	}
+	return vars
 }
 
 var arrowAfter = regexp.MustCompile(`^\s*=>\s*`)
@@ -132,25 +157,66 @@ func valueEnd(code string, start int) int {
 	return len(code)
 }
 
-// envCalls are the variables the env() calls in code read, in order, outside strings.
-func envCalls(code string) []string {
-	var keys []string
-	for i := 0; i < len(code); i++ {
+// An envCall is an env() call: the variable it reads, where it starts and where its closing
+// parenthesis is, and whether ?: follows it, so that an empty value falls through.
+type envCall struct {
+	key        string
+	start, end int
+	orElse     bool
+}
+
+// envCalls are the env() and \env() calls in code from from on, in order, outside strings, whose
+// first argument is a plain string: env('DB_URL' . '_X') reads another variable.
+func envCalls(code string, from int) []envCall {
+	var calls []envCall
+	for i := from; i < len(code); i++ {
 		c := code[i]
-		if c == '\'' || c == '"' {
-			end := stringEnd(code, i)
-			// The string is a variable when it is env()'s first argument.
-			before := strings.TrimRight(code[:i], " \t\n\r")
-			if strings.HasSuffix(before, "(") {
-				name := strings.TrimRight(before[:len(before)-1], " \t\n\r")
-				if strings.HasSuffix(name, "env") && (len(name) == 3 || !isIdentChar(name[len(name)-4])) {
-					keys = append(keys, code[i+1:min(end, len(code))])
-				}
+		if c != '\'' && c != '"' {
+			continue
+		}
+		end := stringEnd(code, i)
+		literal := code[i+1 : min(end, len(code))]
+		before := strings.TrimRight(code[:i], " \t\n\r")
+		i = end
+		after := strings.TrimLeft(code[min(end+1, len(code)):], " \t\n\r")
+		if !strings.HasSuffix(before, "(") || after == "" || (after[0] != ',' && after[0] != ')') {
+			continue
+		}
+		open := len(before) - 1
+		name := strings.TrimRight(before[:open], " \t\n\r")
+		if !strings.HasSuffix(name, "env") {
+			continue
+		}
+		prefix := strings.TrimSuffix(strings.TrimSuffix(name, "env"), "\\") // \env() is the global env()
+		if prefix != "" && isIdentChar(prefix[len(prefix)-1]) {
+			continue
+		}
+		start := len(prefix)
+		closing := closingParen(code, open)
+		follows := strings.TrimLeft(code[min(closing+1, len(code)):], " \t\n\r")
+		calls = append(calls, envCall{key: literal, start: start, end: closing, orElse: strings.HasPrefix(follows, "?:")})
+	}
+	return calls
+}
+
+// closingParen is where the parenthesis opened at open closes, strings and nested brackets
+// aside; len(code) when it doesn't.
+func closingParen(code string, open int) int {
+	depth := 0
+	for i := open; i < len(code); i++ {
+		switch code[i] {
+		case '\'', '"':
+			i = stringEnd(code, i)
+		case '[', '(':
+			depth++
+		case ']', ')':
+			depth--
+			if depth == 0 {
+				return i
 			}
-			i = end
 		}
 	}
-	return keys
+	return len(code)
 }
 
 func isIdentChar(c byte) bool {

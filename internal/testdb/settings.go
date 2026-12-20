@@ -88,18 +88,23 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 		Socket:     value("DB_SOCKET"),
 	}
 	s.Port, _ = strconv.Atoi(value("DB_PORT"))
-	keys, fromConfig := urlKeys(dir, s.Connection)
-	for _, key := range keys {
-		v, ok := get(key)
+	vars, fromConfig := urlKeys(dir, s.Connection)
+	for i := 0; i < len(vars); {
+		v, ok := get(vars[i].Key)
 		if v != "" {
-			s.URLKey, s.URL = key, v
+			s.URLKey, s.URL = vars[i].Key, v
 			if err := s.applyURL(); err != nil {
 				return Settings{}, err
 			}
 			break
 		}
-		if ok && fromConfig {
-			break // env('A', env('B')) is A's value when A is set, even empty
+		switch {
+		case !ok || !fromConfig:
+			i++ // unset: its default, else the next one
+		case vars[i].OrElse:
+			i = vars[i].Next // env('A') ?: env('B') goes on when A is empty
+		default:
+			i = len(vars) // env('A', env('B')) is A's value when A is set, even empty
 		}
 	}
 	if s.Port == 0 {
@@ -129,11 +134,11 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 // both, in the order Laravel tries them, for env('DATABASE_URL', env('DB_URL')). Only that
 // connection's entry counts, comments aside; the whole file when it has no such entry. fromConfig
 // tells that config/database.php says so: then the first of them that is set is the URL, even
-// empty, as in Laravel's env(). Without the file, DB_URL, else DATABASE_URL, the first not empty.
-func urlKeys(dir, connection string) (keys []string, fromConfig bool) {
+// empty, as in Laravel's env(), unless ?: follows its call. Without the file, DB_URL, else DATABASE_URL, the first not empty.
+func urlKeys(dir, connection string) (vars []urlVar, fromConfig bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "config", "database.php"))
 	if err != nil {
-		return []string{"DB_URL", "DATABASE_URL"}, false
+		return []urlVar{{Key: "DB_URL"}, {Key: "DATABASE_URL"}}, false
 	}
 	code := phpCode(string(data))
 	if connections := arrayEntry(code, 0, "connections"); connections != "" && connection != "" {

@@ -313,6 +313,8 @@ return [
             'note' => "set env('DB_URL') to override",
             'options' => [env('DB_URL')],
         ),
+        'global' => ['url' => \env('DATABASE_URL'), 'other' => Foo\env('DB_URL')],
+        'partial' => ['url' => env('DB_URL' . '_PRIMARY', env('DATABASE_URL'))],
     ],
 ];`
 	dir := t.TempDir()
@@ -324,14 +326,46 @@ return [
 		"pgsql":   {"DATABASE_URL"},
 		"mysql":   {"DB_URL"},
 		"mariadb": {"DATABASE_URL", "DB_URL"}, // the outer call first, as Laravel tries them
+		"global":  {"DATABASE_URL"},           // \env() is env(), Foo\env() isn't
+		"partial": {"DATABASE_URL"},           // env('DB_URL' . '_PRIMARY') doesn't read DB_URL
 		"unknown": {"DB_URL", "DATABASE_URL"}, // no entry: the whole file, comments aside, in order
 	} {
-		if got, _ := urlKeys(dir, connection); !slices.Equal(got, want) {
+		if got, _ := urlKeys(dir, connection); !slices.Equal(varKeys(got), want) {
 			t.Errorf("urlKeys(%s) = %v, want %v", connection, got, want)
 		}
 	}
-	if got, fromConfig := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(got, []string{"DB_URL", "DATABASE_URL"}) || fromConfig {
+	if got, fromConfig := urlKeys(t.TempDir(), "pgsql"); !slices.Equal(varKeys(got), []string{"DB_URL", "DATABASE_URL"}) || fromConfig {
 		t.Errorf("without config/database.php: %v", got)
+	}
+}
+
+func varKeys(vars []urlVar) []string {
+	var keys []string
+	for _, v := range vars {
+		keys = append(keys, v.Key)
+	}
+	return keys
+}
+
+func TestReadSettingsEmptyURLOrElse(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDATABASE_URL=\nDB_URL=pgsql://127.0.0.1/shared\n")
+	for config, want := range map[string]string{
+		// ?: goes on when DATABASE_URL is empty.
+		`env('DATABASE_URL') ?: env('DB_URL')`: "DB_URL",
+		// Also past the defaults of the call it follows: DATABASE_URL set, empty, is its value.
+		`env('DATABASE_URL', env('LEGACY_URL')) ?: env('DB_URL')`: "DB_URL",
+		`env('DATABASE_URL', env('DB_URL')) ?: env('X')`:          "",
+		// ?? only goes on when it is unset.
+		`env('DATABASE_URL') ?? env('DB_URL')`: "",
+	} {
+		write(t, dir, "config/database.php", `<?php return ['connections' => ['pgsql' => ['url' => `+config+`]]];`)
+		if s, err := ReadSettings(dir, "", env(nil)); err != nil || s.URLKey != want {
+			t.Errorf("%s: %+v, %v, want the URL from %q", config, s, err, want)
+		}
 	}
 }
 
