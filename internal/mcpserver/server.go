@@ -130,6 +130,7 @@ func (s *server) instructions(ctx context.Context) string {
 	b.WriteString(`- Flock always serves its sites: don't run "php artisan serve" or another web server. Use site_info for the URL.
 - Flock runs a Laravel app's Reverb server when update_site's reverb_on turned it on: then don't run "php artisan reverb:start".
 - Run php, composer, node and npm as usual: Flock's shims pick the versions the project uses.
+- Run the tests with "flock test" instead of "php artisan test", "vendor/bin/pest" or "vendor/bin/phpunit", with the same arguments: it runs Pest, else "php artisan test", on a database of its own for each run when the tests use Flock's PostgreSQL, MySQL or MariaDB, so runs in other worktrees or sessions don't collide, --parallel included. Tests on SQLite, another server or DB_SOCKET run on the database they name, as before.
 - When code uses a PHP extension (imagick, intl, ...), require it in composer.json ("composer require ext-<name>:*"). php_extensions shows what the project requires and what Flock's PHP has.
 - Mail the app sends is caught by Flock, not delivered: read it with list_mail and read_mail.
 - To debug: get_errors (the Laravel log and PHP errors), get_dumps (dump() and dd() output), get_events (the queries, logs, views, jobs and requests a page or command ran) and service_logs.

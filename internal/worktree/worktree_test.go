@@ -359,3 +359,31 @@ func TestLaravelStepsRunWhereTheProjectNeedsThem(t *testing.T) {
 		t.Errorf("again: %q", got)
 	}
 }
+
+func TestDotenvResolve(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	text := "A=one\nB=\"${A}-${LATER}\"\nC='${A}'\nD=${MISSING} # comment\nLATER=late\nE=${B}\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := ReadDotenv(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := func(string) (string, bool) { return "", false }
+	// A reference resolves to an earlier line only; a later one stays as written.
+	for key, want := range map[string]string{"B": "one-${LATER}", "C": "${A}", "D": "${MISSING}", "E": "one-${LATER}"} {
+		if got := d.Resolve(key, none); got != want {
+			t.Errorf("Resolve(%s) = %q, want %q", key, got, want)
+		}
+	}
+	env := func(k string) (string, bool) {
+		if k == "A" {
+			return "env", true
+		}
+		return "", false
+	}
+	if got := d.Resolve("B", env); got != "env-${LATER}" {
+		t.Errorf("the environment first: %q", got)
+	}
+}
