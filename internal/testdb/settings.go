@@ -29,6 +29,9 @@ type Settings struct {
 	// before), in that order. Laravel takes a URL's driver, host, port and database over the
 	// other settings, so the run's database goes in each: one the app doesn't read changes nothing.
 	URLs []URL
+	// WithoutURLs are the settings without the URLs, those of an app that reads none of them;
+	// nil when no URL is set.
+	WithoutURLs *Settings
 	// Fixed names a setting phpunit.xml sets in <server>, which Laravel reads before the
 	// environment: then the run's database can't be handed to the tests.
 	Fixed string
@@ -110,6 +113,12 @@ func ReadSettings(dir, configuration string, lookup func(string) (string, bool))
 	if s.Port == 0 {
 		s.Port = dbserver.DefaultPort(s.Connection)
 	}
+	if len(s.URLs) > 0 {
+		if discrete.Port == 0 {
+			discrete.Port = dbserver.DefaultPort(discrete.Connection)
+		}
+		s.WithoutURLs = &discrete
+	}
 	fixed := []string{"DB_DATABASE"}
 	for _, u := range s.URLs {
 		fixed = append(fixed, u.Key)
@@ -148,8 +157,15 @@ func (s Settings) sameServer(o Settings) bool {
 		}
 		return x.Port
 	}
+	// Flock runs MySQL and MariaDB as one server per port: either driver reaches it.
+	family := func(x Settings) string {
+		if x.Connection == "mariadb" {
+			return "mysql"
+		}
+		return x.Connection
+	}
 	sameHost := s.Host == o.Host || (dbserver.IsLocal(s.Host) && dbserver.IsLocal(o.Host))
-	return s.Connection == o.Connection && sameHost && port(s) == port(o) && s.Socket == o.Socket
+	return family(s) == family(o) && sameHost && port(s) == port(o) && s.Socket == o.Socket
 }
 
 // readDotenv reads the dotenv file Laravel loads: .env.<APP_ENV> when APP_ENV is set and that
@@ -174,7 +190,7 @@ var pdoDrivers = map[string]string{"mysql2": "mysql", "postgres": "pgsql", "post
 // applyURL takes the URL's driver, host, port and database over the other settings, then its
 // query's, as Laravel's ConfigurationUrlParser does.
 func (s *Settings) applyURL(v URL) error {
-	u, err := url.Parse(v.Value)
+	u, err := parseURL(v.Value)
 	if err != nil {
 		return fmt.Errorf("%s: %w", v.Key, err)
 	}
@@ -226,10 +242,20 @@ func (s *Settings) applyURL(v URL) error {
 	return nil
 }
 
+// parseURL parses a database URL, with an error that leaves the URL, and the password in it, out.
+func parseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return nil, fmt.Errorf("invalid URL: %w", urlErr.Err)
+	}
+	return u, err
+}
+
 // WithDatabase is the URL with database name in it, in its path and in its query's database when
 // it has one; the rest stays as it was.
 func (v URL) WithDatabase(name string) (string, error) {
-	u, err := url.Parse(v.Value)
+	u, err := parseURL(v.Value)
 	if err != nil {
 		return "", err
 	}

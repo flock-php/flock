@@ -181,6 +181,11 @@ func startTestDatabase(ctx context.Context, s *state, dir, configuration string,
 	if settings.CachedConfig != "" {
 		return nil, settings, fmt.Errorf("Laravel's configuration is cached (%s), so the tests would ignore the database flock test gives them: run `php artisan config:clear` first", settings.CachedConfig)
 	}
+	// A URL that leads elsewhere than the other settings, to a server of Flock's, may be one the
+	// app doesn't read: running the tests as they are could then use the shared database.
+	if without := settings.WithoutURLs; without != nil && !flocks(s, settings) && flocks(s, *without) {
+		return nil, settings, fmt.Errorf("%s points to %s, not to Flock's %s on port %d that DB_CONNECTION, DB_HOST and DB_PORT name, so flock test can't tell which one the tests use: unset the URL if config/database.php doesn't read it", settings.URLs[0].Key, describeServer(settings), without.Connection, without.Port)
+	}
 	if !slices.Contains([]string{"pgsql", "mysql", "mariadb"}, settings.Connection) || !settings.Local() {
 		what := settings.Connection
 		if what == "" {
@@ -207,6 +212,29 @@ func startTestDatabase(ctx context.Context, s *state, dir, configuration string,
 		err = fmt.Errorf("%w (is Flock running? `flock status`)", err)
 	}
 	return run, settings, err
+}
+
+// flocks reports whether settings reach a database server Flock runs, through its port.
+func flocks(s *state, settings testdb.Settings) bool {
+	if !slices.Contains([]string{"pgsql", "mysql", "mariadb"}, settings.Connection) || !settings.Local() {
+		return false
+	}
+	if settings.Socket != "" && settings.Connection != "pgsql" {
+		return false
+	}
+	_, id := dbserver.Lookup(s.root, s.cfg, settings.Connection, settings.Port)
+	return id != ""
+}
+
+// describeServer names the server settings reach, for a message.
+func describeServer(settings testdb.Settings) string {
+	switch {
+	case settings.Connection == "sqlite":
+		return "SQLite"
+	case settings.Socket != "":
+		return settings.Connection + " through " + settings.Socket
+	}
+	return fmt.Sprintf("%s on %s:%d", settings.Connection, settings.Host, settings.Port)
 }
 
 // stopRelay takes the signals that would stop flock test, so it always gets to drop the run's

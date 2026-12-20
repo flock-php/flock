@@ -293,6 +293,24 @@ func TestReadSettingsBothURLs(t *testing.T) {
 		t.Fatalf("empty: %+v, %v", s, err)
 	}
 
+	// MySQL and MariaDB on one port are one server of Flock's.
+	write(t, dir, ".env", "DB_URL=mysql://127.0.0.1:3306/acme\nDATABASE_URL=mariadb://localhost:3306/legacy\n")
+	if s, err = ReadSettings(dir, "", env(nil)); err != nil || len(s.URLs) != 2 {
+		t.Fatalf("mysql and mariadb: %+v, %v", s, err)
+	}
+
+	// The settings without the URLs are kept, for an app that reads none.
+	write(t, dir, ".env", "DB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDATABASE_URL=sqlite:///unused.db\n")
+	if s, err = ReadSettings(dir, "", env(nil)); err != nil || s.Connection != "sqlite" || s.WithoutURLs == nil || s.WithoutURLs.Connection != "pgsql" || s.WithoutURLs.Port != 5432 {
+		t.Fatalf("without the URLs: %+v, %v", s, err)
+	}
+
+	// An invalid URL's error leaves its password out.
+	write(t, dir, ".env", "DB_URL=pgsql://user:s3cret@127.0.0.1:bad/acme\n")
+	if _, err = ReadSettings(dir, "", env(nil)); err == nil || strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), "DB_URL") {
+		t.Fatalf("invalid URL: %v", err)
+	}
+
 	// On different servers, which one the tests use can't be told.
 	for _, other := range []string{"sqlite:///unused.db", "pgsql://127.0.0.1:5433/acme", "pgsql://db.example/acme"} {
 		write(t, dir, ".env", "DB_URL=pgsql://127.0.0.1/acme\nDATABASE_URL="+other+"\n")
