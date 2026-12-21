@@ -15,6 +15,7 @@ struct ServiceStyle {
         case "mongodb": ServiceStyle(symbol: "leaf.fill", color: .green)
         case "valkey": ServiceStyle(symbol: "square.stack.3d.up.fill", color: .indigo)
         case "redis": ServiceStyle(symbol: "square.stack.3d.up.fill", color: .red)
+        case "rabbitmq": ServiceStyle(symbol: "tray.2.fill", color: .orange)
         case "meilisearch": ServiceStyle(symbol: "magnifyingglass", color: .pink)
         case "typesense": ServiceStyle(symbol: "text.magnifyingglass", color: .purple)
         case "rustfs": ServiceStyle(symbol: "externaldrive.fill", color: .teal)

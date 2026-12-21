@@ -13,6 +13,7 @@ use crate::paths;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     NotRunning,
+    OutcomeUnknown,
     Server { status: u16, message: String },
 }
 
@@ -20,6 +21,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::NotRunning => f.write_str(tr!("app.not_running")),
+            Error::OutcomeUnknown => f.write_str(tr!("app.outcome_unknown")),
             Error::Server { status, message } if message.is_empty() => f.write_str(&tr!("app.http_status", status = status)),
             Error::Server { message, .. } => write!(f, "{message}"),
         }
@@ -44,6 +46,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Registering with Claude Code runs its CLI.
 const MCP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Creating an app may download and extract an archive like WordPress (the Go CLI allows 2 minutes).
 /// Downloads that answer when they are done (Node.js, PostgreSQL): 10 minutes.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -250,6 +253,33 @@ impl Client {
     /// otherwise as <folder>.test.
     pub fn link_site(&self, path: &str, domain: &str) -> Result<Status, Error> {
         self.request("POST", "/v1/sites", Some(&serde_json::json!({ "path": path, "domain": domain, "secured": false })), DEFAULT_TIMEOUT)
+    }
+
+    /// The templates New App offers.
+    pub fn app_templates(&self) -> Result<Vec<AppTemplate>, Error> {
+        self.request::<_, AppTemplatesResponse>("GET", "/v1/apps/templates", None::<&()>, DEFAULT_TIMEOUT)
+            .map(|r| r.templates.unwrap_or_default())
+    }
+
+    /// Starts the creation of an app from a template, which the daemon then runs: it answers with
+    /// the creation running, and what is wrong with the request right away. It is followed with
+    /// app_job. A request whose answer is lost may have started.
+    pub fn create_app(&self, req: &CreateAppRequest) -> Result<AppJob, Error> {
+        let had_config = paths::api_json().is_file();
+        match self.request("POST", "/v1/apps", Some(req), CHANGE_TIMEOUT) {
+            Err(Error::NotRunning) if had_config => Err(Error::OutcomeUnknown),
+            other => other,
+        }
+    }
+
+    /// The creation of the app whose site has a name.
+    pub fn app_job(&self, name: &str) -> Result<AppJob, Error> {
+        self.request("GET", &format!("/v1/apps/{}", escape(name)), None::<&()>, DEFAULT_TIMEOUT)
+    }
+
+    /// Cancels a running creation: the daemon removes what it made.
+    pub fn cancel_app(&self, name: &str) -> Result<(), Error> {
+        self.send("DELETE", &format!("/v1/apps/{}", escape(name)), None::<&()>, DEFAULT_TIMEOUT).map(|_| ())
     }
 
     pub fn update_site(&self, name: &str, change: &SiteChange) -> Result<Status, Error> {
@@ -1176,6 +1206,9 @@ pub struct SiteStatus {
     /// the worktree's branch ("" when HEAD is detached).
     pub parent: String,
     pub branch: String,
+    /// Whether Flock serves and sets up the site's git worktrees (None from an older daemon, which
+    /// always does): see serves_worktrees.
+    pub worktrees: Option<bool>,
     /// The setup of a worktree Flock set up (None for others).
     pub worktree: Option<WorktreeStatus>,
     pub url: Option<String>,
@@ -1237,6 +1270,11 @@ impl SiteStatus {
 
     pub fn is_worktree(&self) -> bool {
         !self.parent.is_empty()
+    }
+
+    /// Whether Flock serves and sets up the site's git worktrees: it does unless turned off.
+    pub fn serves_worktrees(&self) -> bool {
+        self.worktrees != Some(false)
     }
 
     /// What a worktree is listed as: its branch, or the name it is served under ("feature-auth" of
@@ -1611,6 +1649,9 @@ pub struct SiteChange {
     pub reverb: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// Whether Flock serves and sets up the site's git worktrees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees: Option<bool>,
 }
 
 /// GET /v1/sites/{name}/extensions (phpext.Report).
@@ -1629,6 +1670,68 @@ pub struct PhpExtension {
     pub required_by: Option<Vec<String>>,
     pub hint: String,
     pub available: bool,
+}
+
+/// A template New App offers, from GET /v1/apps/templates (api.AppTemplate): the daemon names
+/// them, so the app keeps no list of its own. key is what a creation is asked for with
+/// ("laravel-rust"), name how the template is shown ("Laravel for Rust").
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct AppTemplate {
+    pub key: String,
+    pub name: String,
+    /// Whether it takes a running MySQL or MariaDB.
+    pub requires_db: bool,
+    /// What its first app has Flock download before it is made, which takes a few minutes: a
+    /// toolchain that isn't installed yet ("Rust"), empty when there is nothing.
+    pub downloads: String,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+struct AppTemplatesResponse {
+    templates: Option<Vec<AppTemplate>>,
+}
+
+/// POST /v1/apps (api.AppCreate). template is a template's key; db_service the service of a
+/// template that takes a database, None for the first that runs.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct CreateAppRequest {
+    pub name: String,
+    pub parent_dir: String,
+    pub template: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db_service: Option<String>,
+    pub secured: bool,
+}
+
+/// The creation of an app (api.AppJob): POST /v1/apps starts it, GET /v1/apps/{name} follows it.
+/// name is the site's, which the creation is followed and cancelled by.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct AppJob {
+    pub name: String,
+    /// "running", "done" or "failed".
+    pub state: String,
+    /// What a running creation does now, in the daemon's words.
+    pub step: String,
+    /// Why it failed.
+    pub error: String,
+}
+
+impl AppJob {
+    pub fn is_running(&self) -> bool {
+        self.state == "running"
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.state == "done"
+    }
+
+    /// The step as a dialog shows it.
+    pub fn step_text(&self) -> String {
+        if self.step.is_empty() { tr!("sites.new_app_creating").to_owned() } else { format!("{}…", capitalized(&self.step)) }
+    }
 }
 
 #[cfg(test)]
@@ -1805,6 +1908,18 @@ mod tests {
     }
 
     #[test]
+    fn a_site_serves_its_worktrees_unless_turned_off() {
+        let sites: Vec<SiteStatus> =
+            serde_json::from_str(r#"[{"name":"acme","worktrees":true},{"name":"muted","worktrees":false},{"name":"older"}]"#).unwrap();
+        assert!(sites[0].serves_worktrees() && !sites[1].serves_worktrees());
+        // An older daemon doesn't say, and serves them.
+        assert!(sites[2].serves_worktrees());
+
+        let off = SiteChange { worktrees: Some(false), ..Default::default() };
+        assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({ "worktrees": false }));
+    }
+
+    #[test]
     fn decodes_proxy_commands() {
         let json = r#"{"proxies":[
             {"name":"admin","domain":"admin.test","upstream":"http://127.0.0.1:8000","running":false,
@@ -1895,5 +2010,62 @@ mod tests {
         let custom = state.custom.unwrap();
         assert!(custom[0].linked && custom[0].version == "1.2" && custom[0].problem.is_empty());
         assert!(!custom[1].linked && custom[1].problem.contains("lib/"));
+    }
+
+    #[test]
+    fn decodes_app_templates_and_shapes_create_request() {
+        let json = r#"{"templates":[{"key":"laravel-rust","name":"Laravel for Rust","site_type":"rust","requires_db":false,"downloads":"Rust"},{"key":"wordpress","name":"WordPress","site_type":"php","requires_db":true}]}"#;
+        let decoded: AppTemplatesResponse = serde_json::from_str(json).unwrap();
+        let templates = decoded.templates.unwrap();
+        assert_eq!(templates.len(), 2);
+        assert_eq!(
+            templates[0],
+            AppTemplate {
+                key: "laravel-rust".to_owned(),
+                name: "Laravel for Rust".to_owned(),
+                requires_db: false,
+                downloads: "Rust".to_owned()
+            }
+        );
+        assert!(templates[1].downloads.is_empty());
+        assert_eq!(templates[1].key, "wordpress");
+        assert!(templates[1].requires_db);
+
+        let req = CreateAppRequest {
+            name: "My Blog".to_owned(),
+            parent_dir: "/home/demo/Sites".to_owned(),
+            template: "wordpress".to_owned(),
+            db_service: Some("mysql".to_owned()),
+            secured: true,
+        };
+        let value = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "name": "My Blog",
+                "parent_dir": "/home/demo/Sites",
+                "template": "wordpress",
+                "db_service": "mysql",
+                "secured": true
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_an_app_job() {
+        let running: AppJob = serde_json::from_str(
+            r#"{"name":"my-blog","path":"/home/demo/Sites/My Blog","state":"running","step":"downloading WordPress"}"#,
+        )
+        .unwrap();
+        assert!(running.is_running() && !running.is_done());
+        assert_eq!(running.name, "my-blog");
+        assert_eq!(running.step_text(), "Downloading WordPress…");
+
+        let failed: AppJob = serde_json::from_str(r#"{"name":"my-blog","state":"failed","error":"cancelled"}"#).unwrap();
+        assert!(!failed.is_running() && !failed.is_done());
+        assert_eq!(failed.error, "cancelled");
+
+        let done: AppJob = serde_json::from_str(r#"{"name":"my-blog","state":"done"}"#).unwrap();
+        assert!(done.is_done());
     }
 }

@@ -28,9 +28,10 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 
 | Command | Description |
 | --- | --- |
+| `flock app create <name> [--template <template>] [--php 8.4] [--db-service <service>] [--secure]` | Create a project from a template in a new subdirectory and link it as `<name>.test` |
 | `flock park [dir]` | Serve every subdirectory of `dir` as `<subdir>.test` |
 | `flock unpark [dir]` | Stop serving a parked directory (alias: `forget`) |
-| `flock link [name] [--php 8.4] [--secure] [--domain <domain>]` | Serve the current directory as `<name>.test`, or as `--domain` |
+| `flock link [name] [--php 8.4] [--secure] [--domain <domain>] [--worktrees=false]` | Serve the current directory as `<name>.test`, or as `--domain`; `--worktrees=false` [turns its worktrees off](worktrees.md#turning-worktrees-off-for-a-site) |
 | `flock unlink [name]` | Remove a linked site |
 | `flock sites` | List linked and parked sites, and proxies |
 | `flock type <php\|node\|rust\|go> [site]` | Serve a site as a PHP site, or as a Node.js, Rust or Go app, whose dev server Flock runs |
@@ -52,6 +53,26 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | `flock worktree remove [name] [--force]` | Run a worktree's `before_delete` hook, remove it with git and drop its own database (alias: `rm`) |
 | `flock share [name] [--allow <email>] [--debug]` | Share a site at a temporary public URL until you press <kbd>Ctrl</kbd>+<kbd>C</kbd> |
 | `flock share [name] --stop` | Stop sharing a site (e.g. one shared from the app) |
+
+### Creating an application
+
+```sh
+flock app create my-app
+flock app create my-api --template laravel-rust
+flock app create my-blog --template wordpress
+```
+
+Creates a project in `<name>` from a template and links it as `<name>.test`. Existing folders, sites, and proxies are never overwritten.
+
+| Template | What it creates |
+| --- | --- |
+| `laravel` | A Laravel app (the default) |
+| `laravel-rust` | A [Laravel for Rust](rust.md) app |
+| `laravel-go` | A [Laravel for Go](go.md) app |
+| `wordpress` | The newest WordPress, with a database of its own and `wp-config.php` filled in |
+| `empty` | An empty folder |
+
+The daemon creates the app, so Flock has to be running; the command names each step, and <kbd>Ctrl</kbd>+<kbd>C</kbd> cancels the creation and removes what it made. The Laravel templates run the `laravel new` that comes with Flock: the first Laravel for Rust or for Go app also downloads its toolchain, which takes a few minutes. `wordpress` needs MySQL or MariaDB running: `--db-service` picks one when both are. `--php` sets the PHP version of a PHP site.
 
 ## PHP & Node.js
 
@@ -91,7 +112,7 @@ In scripts, `flock install` and `flock uninstall` exit with `0` when they're don
 | Command | Description |
 | --- | --- |
 | `flock services [--json]` | List services and their state; `--json` for scripts: each with its port, whether it runs, and the `.env` settings to connect to it |
-| `flock services install <service> [version] [--port N]` | Install PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis (macOS), Meilisearch, Typesense (macOS and Linux) or RustFS. `--port` doesn't apply to PostgreSQL |
+| `flock services install <service> [version] [--port N]` | Install PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis (macOS), RabbitMQ, Meilisearch, Typesense (macOS and Linux) or RustFS. `--port` doesn't apply to PostgreSQL |
 | `flock services uninstall <service> [version] [--delete-data]` | Remove a version of a service (the active one unless given) |
 | `flock services use <service> <version>` | Switch a service to another installed version |
 | `flock services update <service> [version]` | Update a version of a service to its newest release (the active one unless given) |

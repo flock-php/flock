@@ -98,10 +98,14 @@ final class AppModel {
             if update {
                 await updateInstallation()
             }
-            // Starting the app starts Flock: quitting it stopped the daemon, and so did the switch.
-            // Not once the user quits (during the update): the stop that wrote the file is this run's.
-            if !needsSetup, !isQuitting, !relaunched, Self.flockIsStopped {
-                await start()
+            // Opening the app starts Flock, also at login when it opens then ("Launch at login"): the
+            // daemon doesn't start by itself. Not once the user quits (during the update): a start
+            // beside the quit's stop would leave Flock running.
+            if !needsSetup, !isQuitting, !relaunched {
+                await refresh()
+                if !isRunning, !isQuitting {
+                    await start()
+                }
             }
         }
         updater.start()

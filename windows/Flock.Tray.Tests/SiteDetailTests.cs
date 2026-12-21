@@ -209,6 +209,28 @@ public sealed class SiteDetailTests : IDisposable
     }
 
     [Fact]
+    public void TurningWorktreesOffAsksTheDaemonAndThenOffersNoNewWorktree()
+    {
+        var detail = new SiteDetailViewModel(host, output);
+        detail.Update(Site(), null, null, null, false, false);
+        Assert.True(detail.ServesWorktrees);
+        Assert.True(detail.CanCreateWorktree);
+
+        detail.ServesWorktrees = false;
+
+        Assert.Equal(("shop", true), Assert.Single(host.Started));
+        host.RunAll();
+        Assert.Equal(new SiteChange(Worktrees: false), Assert.Single(host.Changes).Change);
+
+        detail.Update(Site(worktrees: false), null, null, null, false, false);
+
+        Assert.False(detail.ServesWorktrees);
+        Assert.False(detail.CanCreateWorktree);
+        Assert.False(detail.ShowsWorktrees);
+        Assert.Equal("Flock doesn't serve or set up the git worktrees of shop.", detail.WorktreesNote);
+    }
+
+    [Fact]
     public void FrankenPhpNeedsPhp82AndShowsItsState()
     {
         var detail = new SiteDetailViewModel(host, output);
@@ -412,12 +434,12 @@ public sealed class SiteDetailTests : IDisposable
         string phpFile = "", string root = ".", string rootSource = Status.VersionSource.Default, string rootPinned = "", string rootState = "",
         List<string>? rootSuggestions = null, string type = Status.SiteType.Php, Status.SiteDevServer? server = null, bool secured = false,
         bool reverbAvailable = false, Status.SiteReverb? reverb = null, string serverName = Status.SiteServer.FastCgi, Status.SiteShare? share = null,
-        List<Status.SiteDomain>? domains = null) => new()
+        List<Status.SiteDomain>? domains = null, bool worktrees = true) => new()
     {
         Name = "shop", Domain = "shop.test", Path = @"C:\code\shop", Php = php, PhpSource = phpSource, PhpPinned = phpPinned, PhpFile = phpFile,
         Node = node, Root = root, RootSource = rootSource, RootPinned = rootPinned, RootState = rootState, RootSuggestions = rootSuggestions ?? [],
         Type = type, DevServer = server, Secured = secured, ReverbAvailable = reverbAvailable, Reverb = reverb, Server = serverName, Share = share,
-        Domains = domains ?? [],
+        Domains = domains ?? [], Worktrees = worktrees,
     };
 
     private static Status.Site Site(string php, string server, Status.SiteFrankenPhp frankenPhp, string worker = "", bool octane = false) => new()

@@ -41,6 +41,16 @@ flock services create-db postgres acme acme_testing
 
 PostgreSQL has to be installed and running.
 
+## Locale
+
+New clusters of PostgreSQL 17 and later use the `C.UTF-8` locale of PostgreSQL's builtin provider, so `lower()`, `upper()` and `ILIKE` handle letters beyond ASCII (`lower('É')` is `é`), and text sorts by code point. PostgreSQL 14–16 use the `C` locale, which changes the case of ASCII letters only.
+
+A cluster keeps the locale it was created with. To get `C.UTF-8` in a cluster of 17 or later that Flock created with `C`, create the database from `template0`:
+
+```sql
+CREATE DATABASE acme TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8';
+```
+
 ## Switching versions
 
 Only one major version runs at a time. Each version keeps its own data directory, so switching back brings back your databases. Installing another major doesn't switch to it, and when you uninstall the active one, the newest other installed major takes over.

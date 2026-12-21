@@ -20,6 +20,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 		base        string
 		labels      string
 		wantWrites  []requestLog
+		wantLog     string
 	}{
 		{
 			name:        "outside opening",
@@ -30,6 +31,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			base:        "main",
 			labels:      "[]",
 			wantWrites:  []requestLog{{"POST", "/repos/owner/repo/issues/1/labels"}},
+			wantLog:     `will add "pr: review requested"`,
 		},
 		{
 			name:        "bypassing opening",
@@ -39,6 +41,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "open",
 			base:        "main",
 			labels:      "[]",
+			wantLog:     "skipping the initial review label",
 		},
 		{
 			name:        "bypassing review request",
@@ -49,6 +52,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			base:        "main",
 			labels:      "[]",
 			wantWrites:  []requestLog{{"POST", "/repos/owner/repo/issues/1/labels"}},
+			wantLog:     "accepting the review request from @maintainer because the PR bypasses the contributor gate",
 		},
 		{
 			name:        "author re-request",
@@ -58,6 +62,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "open",
 			base:        "main",
 			labels:      `[{"name":"pr: changes requested"}]`,
+			wantLog:     `will remove "pr: changes requested"`,
 			wantWrites: []requestLog{
 				{"POST", "/repos/owner/repo/issues/1/labels"},
 				{"DELETE", "/repos/owner/repo/issues/1/labels/pr: changes requested"},
@@ -71,6 +76,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "open",
 			base:        "main",
 			labels:      `[{"name":"pr: changes requested"}]`,
+			wantLog:     "ignoring review request from @maintainer",
 		},
 		{
 			name:        "other base",
@@ -80,6 +86,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "open",
 			base:        "release",
 			labels:      "[]",
+			wantLog:     `base is "release"`,
 		},
 		{
 			name:        "closed pull request",
@@ -89,6 +96,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "closed",
 			base:        "main",
 			labels:      "[]",
+			wantLog:     `state is "closed"`,
 		},
 		{
 			name:        "already correct labels",
@@ -98,6 +106,7 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			state:       "open",
 			base:        "main",
 			labels:      `[{"name":"pr: review requested"}]`,
+			wantLog:     `"pr: review requested" is already present`,
 		},
 	}
 	for _, test := range tests {
@@ -121,8 +130,12 @@ func TestRunAppliesRequestedLabelTransitions(t *testing.T) {
 			}))
 			defer closeServer()
 
-			if err := Run(context.Background(), client, "owner", "repo", testReviewEvent(test.action, test.sender), ""); err != nil {
+			var output strings.Builder
+			if err := Run(context.Background(), client, "owner", "repo", testReviewEvent(test.action, test.sender), "", &output); err != nil {
 				t.Fatalf("Run() error = %v", err)
+			}
+			if !strings.Contains(output.String(), test.wantLog) {
+				t.Fatalf("missing %q from output %q", test.wantLog, output.String())
 			}
 			if countLog(logs, "GET", "/repos/owner/repo/pulls/1") != 1 {
 				t.Fatalf("pull request reads = %d, want 1; logs=%v", countLog(logs, "GET", "/repos/owner/repo/pulls/1"), logs)

@@ -362,6 +362,8 @@ public sealed class Status
         public string Branch { get; init; } = "";
         /// <summary>A worktree's setup; null until Flock sets it up.</summary>
         public WorktreeSetup? Worktree { get; init; }
+        /// <summary>Whether Flock serves and sets up the site's git worktrees (an older daemon doesn't say, and does).</summary>
+        public bool Worktrees { get; init; } = true;
 
         [JsonIgnore]
         public bool IsWorktree => Parent is { Length: > 0 };
@@ -885,4 +887,48 @@ public sealed class LogEntry
     public string Level { get => level; init => level = value.ToLowerInvariant(); }
     public string Message { get; init; } = "";
     public string Details { get; init; } = "";
+}
+
+/// <summary>A template New App offers, from GET /v1/apps/templates (api.AppTemplate): the daemon names them, so the app keeps no list of its own.</summary>
+public sealed class AppTemplate
+{
+    /// <summary>What a creation is asked for with: "laravel-rust".</summary>
+    public string Key { get; init; } = "";
+    /// <summary>How the template is shown: "Laravel for Rust".</summary>
+    public string Name { get; init; } = "";
+    /// <summary>The key of the type of site it makes.</summary>
+    public string SiteType { get; init; } = "";
+    /// <summary>Whether it takes a running MySQL or MariaDB.</summary>
+    public bool RequiresDb { get; init; }
+    /// <summary>What its first app has Flock download before it is made, which takes a few minutes: a toolchain that isn't installed yet
+    /// ("Rust"), empty when there is nothing.</summary>
+    public string Downloads { get; init; } = "";
+}
+
+/// <summary>The creation of an app (api.AppJob): POST /v1/apps starts it, GET /v1/apps/{name} follows it.</summary>
+public sealed class AppJob
+{
+    public const string Running = "running";
+    public const string Done = "done";
+    public const string Failed = "failed";
+
+    /// <summary>The site's name, which the creation is followed and cancelled by.</summary>
+    public string Name { get; init; } = "";
+    /// <summary>The project's folder.</summary>
+    public string Path { get; init; } = "";
+    /// <summary>Running, Done or Failed.</summary>
+    public string State { get; init; } = "";
+    /// <summary>What a running creation does now, in the daemon's words.</summary>
+    public string Step { get; init; } = "";
+    /// <summary>Why it failed.</summary>
+    public string Error { get; init; } = "";
+
+    public bool IsRunning => State == Running;
+    public bool IsDone => State == Done;
+}
+
+/// <summary>GET /v1/apps/templates</summary>
+public sealed class AppTemplatesResponse
+{
+    public List<AppTemplate> Templates { get; init; } = [];
 }

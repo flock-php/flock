@@ -168,6 +168,11 @@ impl AppModel {
         self.unanswered_since.set(None);
     }
 
+    pub fn apply_status(&self, status: Status) {
+        self.apply(status);
+        self.changed();
+    }
+
     /// Changes settings; on failure, report gets the error (the banner of the window that asked).
     pub fn change_settings(self: &Rc<Self>, change: SettingsChange, report: impl Fn(Option<String>) + 'static) {
         self.perform(move |client| client.update_settings(&change), report);
@@ -225,11 +230,19 @@ impl AppModel {
         });
     }
 
-    /// Starting the app starts Flock: quitting it stopped the daemon, and so did the switch.
-    pub fn start_if_stopped(self: &Rc<Self>) {
-        if !self.needs_setup() && paths::stopped().exists() {
-            self.start();
+    /// Opening the app starts Flock, also at login when it opens then ("Open Flock at login"): the
+    /// daemon doesn't start by itself.
+    pub fn start_on_launch(self: &Rc<Self>) {
+        if self.needs_setup() {
+            return;
         }
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let running = gio::spawn_blocking(|| Client.status().is_ok()).await.unwrap_or(false);
+            if !running && !this.needs_setup() {
+                this.start();
+            }
+        });
     }
 
     /// Runs one command at a time, like the Windows tray: one that comes while another runs is

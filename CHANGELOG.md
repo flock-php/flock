@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.3.0](https://github.com/flock-php/flock/compare/v1.2.0...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* keep a current link beside the installed Go, Rust and Laravel CLI, a path that survives updates ([4973488](https://github.com/flock-php/flock/commit/4973488fbc25a50d48cc1c29a5e6ba560569a749))
+* run Laravel for Go apps, with Go installed on demand and the build shown while it compiles ([19ca4ef](https://github.com/flock-php/flock/commit/19ca4ef6d19eb67ad3b27026888baada64765951))
+* send the site types and the dev server as dev_server in the status, so the apps keep no type list ([ce08315](https://github.com/flock-php/flock/commit/ce0831575b769f214587c7f657ad4c027135b3da))
+
+
+### Bug Fixes
+
+* count a restarted build from its restart, recheck the Laravel CLI after an install, ignore Cargo metadata tables ([17b9179](https://github.com/flock-php/flock/commit/17b9179ce28e4f958bfe686e8bac591165bb774f))
+* recheck the Laravel CLI only when the manifest moved on, and relink current when its version was replaced meanwhile ([eb69989](https://github.com/flock-php/flock/commit/eb69989698f248d9421d42319fa3e910d49b2325))
+
+
+### Refactor
+
+* describe the site types in a sitetype registry that config, the CLI and MCP ask ([786794e](https://github.com/flock-php/flock/commit/786794ed64e531f7163e7b03f360344d7a5f1450))
+* name the shared dev server and build code for what it is, not for Node.js or Rust ([2d0ae01](https://github.com/flock-php/flock/commit/2d0ae0149b8f4da7ae3ae084069499b599be5a40))
+* read only dev_server and the daemon's site types in the apps, without a fallback for an older daemon ([bc7eefc](https://github.com/flock-php/flock/commit/bc7eefc4bb794119639ba40d9f0d68e69a6cbd97))
+* run Node.js, Rust and Go dev servers through sitetype's DevServer and Builder ([02febf2](https://github.com/flock-php/flock/commit/02febf2e7c827993d89008666a4fa9659496eedf))
+* set up a site's dev server in a function of its own on reload ([1fd830e](https://github.com/flock-php/flock/commit/1fd830eb7663ea4d153a473e563b3a254fb5ba55))
+* share a site as its type's share plan says ([019acc7](https://github.com/flock-php/flock/commit/019acc7c2be72198859c65869f23d3a21adbc14c))
+
 ## [1.2.0](https://github.com/flock-php/flock/compare/v1.1.1...v1.2.0) (2026-12-02)
 
 

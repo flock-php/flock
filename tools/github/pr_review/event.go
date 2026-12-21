@@ -46,7 +46,7 @@ type reviewSignal struct {
 	state    string
 }
 
-func parseEvent(data []byte, signalPath string) (event, error) {
+func parseEvent(data []byte, signalPath string, status func(string, ...any)) (event, error) {
 	var envelope struct {
 		WorkflowRun json.RawMessage `json:"workflow_run"`
 	}
@@ -54,7 +54,7 @@ func parseEvent(data []byte, signalPath string) (event, error) {
 		return event{}, err
 	}
 	if len(envelope.WorkflowRun) != 0 && string(envelope.WorkflowRun) != "null" {
-		return parseWorkflowRunEvent(data, signalPath)
+		return parseWorkflowRunEvent(data, signalPath, status)
 	}
 
 	var source github.PullRequestEvent
@@ -77,7 +77,7 @@ func parseEvent(data []byte, signalPath string) (event, error) {
 	}, nil
 }
 
-func parseWorkflowRunEvent(data []byte, signalPath string) (event, error) {
+func parseWorkflowRunEvent(data []byte, signalPath string, status func(string, ...any)) (event, error) {
 	var source github.WorkflowRunEvent
 	if err := json.Unmarshal(data, &source); err != nil {
 		return event{}, err
@@ -85,6 +85,7 @@ func parseWorkflowRunEvent(data []byte, signalPath string) (event, error) {
 	result := event{kind: workflowRunEventKind}
 	run := source.GetWorkflowRun()
 	if run == nil {
+		status("Ignoring review signal: the event has no workflow run.")
 		return result, nil
 	}
 	result.workflow = workflowRun{
@@ -101,7 +102,9 @@ func parseWorkflowRunEvent(data []byte, signalPath string) (event, error) {
 		result.workflow.pullRequest = run.PullRequests[0].GetNumber()
 	}
 	result.number = result.workflow.pullRequest
+	status("Checking review signal for workflow run %d.", result.workflow.runID)
 	if signalPath == "" {
+		status("Ignoring workflow run %d: no review signal file was supplied.", result.workflow.runID)
 		return result, nil
 	}
 	signalData, err := os.ReadFile(signalPath)
@@ -120,18 +123,26 @@ func parseWorkflowRunEvent(data []byte, signalPath string) (event, error) {
 		state:    review.GetState(),
 	}
 	identified := result.workflow.pullRequest > 0 || (result.workflow.headOwner != "" && result.workflow.headBranch != "")
-	result.valid = result.workflow.action == "completed" &&
-		result.workflow.conclusion == "success" &&
-		result.workflow.event == "pull_request_review" &&
-		result.workflow.name == signalWorkflowName &&
-		result.workflow.runID > 0 &&
-		result.workflow.headSHA != "" &&
-		identified &&
-		result.review.action == "submitted" &&
-		result.review.number > 0 &&
-		(result.workflow.pullRequest == 0 || result.review.number == result.workflow.pullRequest) &&
-		result.review.reviewID > 0 &&
-		strings.EqualFold(result.review.state, "changes_requested")
+	switch {
+	case result.workflow.action != "completed" || result.workflow.conclusion != "success":
+		status("Ignoring workflow run %d: action %q and conclusion %q do not describe a successful completion.",
+			result.workflow.runID, result.workflow.action, result.workflow.conclusion)
+	case result.workflow.event != "pull_request_review" || result.workflow.name != signalWorkflowName:
+		status("Ignoring workflow run %d: unexpected workflow %q or event %q.", result.workflow.runID, result.workflow.name, result.workflow.event)
+	case result.workflow.runID <= 0 || result.workflow.headSHA == "" || !identified:
+		status("Ignoring workflow run %d: missing run ID, head commit, or pull request identity.", result.workflow.runID)
+	case result.review.action != "submitted" || !strings.EqualFold(result.review.state, "changes_requested"):
+		status("Ignoring workflow run %d: review action %q and state %q do not describe submitted changes requested.",
+			result.workflow.runID, result.review.action, result.review.state)
+	case result.review.number <= 0 || result.review.reviewID <= 0:
+		status("Ignoring workflow run %d: the signal is missing a PR number or review ID.", result.workflow.runID)
+	case result.workflow.pullRequest != 0 && result.review.number != result.workflow.pullRequest:
+		status("Ignoring workflow run %d: signal PR #%d does not match workflow PR #%d.",
+			result.workflow.runID, result.review.number, result.workflow.pullRequest)
+	default:
+		result.valid = true
+		status("Workflow run %d: checking review %d from the signal against GitHub.", result.workflow.runID, result.review.reviewID)
+	}
 	return result, nil
 }
 

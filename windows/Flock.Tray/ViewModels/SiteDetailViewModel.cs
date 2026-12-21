@@ -20,6 +20,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
     private int typeIndex;
     private int typeShown;
     private bool securedShown;
+    private bool worktreesShown = true;
     private List<string> rootFolders = [];
     private int rootIndex;
     private int rootShown;
@@ -174,10 +175,33 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         : Strings.Sites_BoostOutdated;
     public string BoostAction => BoostMissing ? Strings.Sites_BoostAdd : Strings.Sites_BoostUpdate;
 
-    // Worktrees: each selects it, and New Worktree.
+    // Worktrees: the switch that serves them, each selects it, and New Worktree.
+    public bool ServesWorktrees
+    {
+        get => worktreesShown;
+        set
+        {
+            if (Refreshing || value == worktreesShown)
+            {
+                return;
+            }
+            // Shown again afterwards, so a refused change snaps back.
+            worktreesShown = value;
+            var name = site.Name;
+            host.Start(name, () => host.UpdateSiteAsync(name, new SiteChange(Worktrees: value), null));
+        }
+    }
+
     public IReadOnlyList<WorktreeItemViewModel> Worktrees { get; private set; } = [];
     public bool HasNoWorktrees => Worktrees.Count == 0;
-    public string WorktreesNote => Localization.Format(Strings.Worktrees_Explanation, site.Domain);
+    /// <summary>The list, while the site's worktrees are served and it has some.</summary>
+    public bool ShowsWorktrees => site.Worktrees && !HasNoWorktrees;
+    /// <summary>The note instead of the list: what worktrees are, or that the site's aren't served.</summary>
+    public bool ShowsWorktreesNote => !ShowsWorktrees;
+    public string WorktreesNote => site.Worktrees
+        ? Localization.Format(Strings.Worktrees_Explanation, site.Domain)
+        : Localization.Format(Strings.Worktrees_NotServed, site.Name);
+    public bool CanCreateWorktree => site.Worktrees;
 
     /// <summary>The output shown: the dev server's of a Node.js site, else Reverb's.</summary>
     public OutputSource? Output => site.HasDevServer ? DevServer.Output : Reverb.Output;
@@ -205,6 +229,7 @@ internal sealed partial class SiteDetailViewModel : DetailViewModel
         typeIndex = Math.Max(0, types.FindIndex(type => type.Key == value.Type));
         typeShown = typeIndex;
         securedShown = row?.Secured ?? value.Secured;
+        worktreesShown = value.Worktrees;
 
         Domains = value.Domains.Select(domain => new DomainItemViewModel(host, value, domain)).ToList();
 

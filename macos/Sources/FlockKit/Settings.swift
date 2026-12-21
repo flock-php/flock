@@ -196,9 +196,11 @@ public struct SiteChange: Encodable, Sendable {
     public var root: String?
     /// Runs Laravel Reverb for the site, or stops it.
     public var reverb: Bool?
+    /// Whether Flock serves and sets up the site's git worktrees.
+    public var worktrees: Bool?
 
     public init(type: String? = nil, secured: Bool? = nil, php: String? = nil, node: String? = nil, server: String? = nil, worker: String? = nil, root: String? = nil,
-                reverb: Bool? = nil) {
+                reverb: Bool? = nil, worktrees: Bool? = nil) {
         self.type = type
         self.secured = secured
         self.php = php
@@ -207,6 +209,7 @@ public struct SiteChange: Encodable, Sendable {
         self.worker = worker
         self.root = root
         self.reverb = reverb
+        self.worktrees = worktrees
     }
 }
 

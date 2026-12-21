@@ -144,7 +144,7 @@ public sealed partial class App : Application
             // Not for a restart of the app only (another language, an update): a stopped Flock stays stopped over it.
             if (!arguments.Contains(UpdatedArgument) && !arguments.Any(argument => argument.StartsWith(Program.RelaunchArgument, StringComparison.Ordinal)))
             {
-                _ = State.StartIfStoppedAsync();
+                _ = State.StartOnLaunchAsync();
             }
             if (arguments.FirstOrDefault(SecureLink.IsFlockLink) is { } link)
             {

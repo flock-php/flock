@@ -127,7 +127,7 @@ impl SetupView {
 
     fn intro(self: &Rc<Self>) {
         let list = item_list(&[
-            ("network-server-symbolic", tr!("setup.background"), tr!("setup.flock_daemon_serves_your_sites_and"), ""),
+            ("network-server-symbolic", tr!("setup.background"), tr!("setup.background_until_quit"), ""),
             ("utilities-terminal-symbolic", tr!("setup.terminal_title"), tr!("setup.terminal_description"), ""),
             ("channel-secure-symbolic", tr!("setup.trusted_https_title"), tr!("setup.linux_asks_for_your_password_once"), ""),
         ]);

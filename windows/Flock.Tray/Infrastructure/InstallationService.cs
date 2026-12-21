@@ -1,6 +1,5 @@
 using Flock.Kit;
 using Flock.Tray.Features.Preferences;
-using Microsoft.Win32;
 
 namespace Flock.Tray.Infrastructure;
 
@@ -61,12 +60,10 @@ public sealed class InstallationService(CliProcessRunner processRunner, Preferen
         {
             return false;
         }
-        using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+        // Where a policy forbids scheduled tasks, `flock install` sets up flockd.exe without one.
+        if (File.Exists(Path.Combine(FlockPaths.Root, "bin", "flockd.exe")))
         {
-            if (key?.GetValue("Flock Daemon") is string)
-            {
-                return true;
-            }
+            return true;
         }
         var result = await processRunner.RunAsync("schtasks", new[] { "/Query", "/TN", "Flock Daemon" }, TimeSpan.FromSeconds(10), cancellationToken);
         return result.Succeeded;

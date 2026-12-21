@@ -123,6 +123,9 @@ msgstr "Dikkat gerekiyor · {version}"
 msgid "app.not_running"
 msgstr "Flock çalışmıyor"
 
+msgid "app.outcome_unknown"
+msgstr "Bağlantı başarısız oldu. Değişiklik tamamlanmış olabilir; yeniden denemeden önce durumunu yenileyin."
+
 msgid "app.program_uses_ports"
 msgstr "{program}, {ports} kullanıyor."
 
@@ -489,14 +492,14 @@ msgstr "Daemon'ı Yeniden Başlat"
 msgid "general.restarting"
 msgstr "Yeniden başlatılıyor…"
 
-msgid "general.shows_the_flock_icon_in"
-msgstr "Oturum açtığınızda Flock simgesini sistem tepsisinde gösterir. Daemon'ın kendisi her zaman bilgisayarınızla birlikte başlar."
-
 msgid "general.sites_in_path_are_no"
 msgstr "{path} içindeki siteler artık sunulmaz. Klasöre ve içindeki projelere dokunulmaz."
 
 msgid "general.software_updater"
 msgstr "Yazılım Güncelleyici"
+
+msgid "general.start_at_login_description"
+msgstr "Oturum açtığınızda Flock'u başlatır ve simgesini sistem tepsisinde gösterir."
 
 msgid "general.startup"
 msgstr "Başlangıç"
@@ -1169,6 +1172,9 @@ msgstr "Geri"
 msgid "setup.background"
 msgstr "Arka planda çalışır"
 
+msgid "setup.background_until_quit"
+msgstr "Flock daemon'ı, Flock'u açtığınız andan çıkana kadar sitelerinizi ve servislerinizi sunar."
+
 msgid "setup.check_again_title_case"
 msgstr "Yeniden Denetle"
 
@@ -1186,9 +1192,6 @@ msgstr "{error}Ayarlar → {pane} bölümünden yeniden deneyin."
 
 msgid "setup.failed"
 msgstr "Bir sorun oluştu. Ayrıntılar aşağıdaki çıktıda; yeniden deneyebilirsiniz."
-
-msgid "setup.flock_daemon_serves_your_sites_and"
-msgstr "Flock daemon'ı sitelerinizi ve servislerinizi sunar, bilgisayarınızla birlikte başlar."
 
 msgid "setup.flock_makes_them_the_default"
 msgid_plural "setup.flock_makes_them_the_default"
@@ -1486,6 +1489,57 @@ msgid "sites.n_worktrees"
 msgid_plural "sites.n_worktrees"
 msgstr[0] "{n} worktree"
 msgstr[1] "{n} worktree"
+
+msgid "sites.new_app"
+msgstr "Yeni Uygulama…"
+
+msgid "sites.new_app_browse"
+msgstr "Gözat…"
+
+msgid "sites.new_app_create"
+msgstr "Oluştur"
+
+msgid "sites.new_app_creating"
+msgstr "Uygulama oluşturuluyor…"
+
+msgid "sites.new_app_db_service"
+msgstr "Veritabanı servisi"
+
+msgid "sites.new_app_db_service_auto"
+msgstr "Otomatik (MySQL veya MariaDB)"
+
+msgid "sites.new_app_downloads"
+msgstr "Bu türdeki ilk uygulama {name} aracını da indirir; bu birkaç dakika sürer."
+
+msgid "sites.new_app_folder"
+msgstr "Klasör"
+
+msgid "sites.new_app_hint_requires_db"
+msgstr "Bu şablon, MySQL veya MariaDB'nin çalışıyor olmasını gerektirir (Servisler'den birini başlatın)."
+
+msgid "sites.new_app_https"
+msgstr "HTTPS üzerinden sun"
+
+msgid "sites.new_app_load_error"
+msgstr "Uygulama şablonları yüklenemedi"
+
+msgid "sites.new_app_name"
+msgstr "Ad"
+
+msgid "sites.new_app_parent_folder"
+msgstr "Üst klasör"
+
+msgid "sites.new_app_preview_hint"
+msgstr "{scheme}://<name>.{tld} adresinde sunmak için bir ad ve klasör seçin."
+
+msgid "sites.new_app_template"
+msgstr "Şablon"
+
+msgid "sites.new_app_title"
+msgstr "Yeni uygulama"
+
+msgid "sites.new_app_tooltip"
+msgstr "Bir şablondan yeni proje oluştur ve site olarak bağla"
 
 msgid "sites.no_public_www_web_or"
 msgstr "index.php içeren public/, www/, web/ veya webroot/ bulunamadı; bu yüzden Flock site yerine bir sayfa gösterir. Uygulamanın index.php dosyasının bulunduğu klasörü seçin."
@@ -2012,6 +2066,9 @@ msgstr "Başlangıç noktası"
 msgid "worktrees.new_title"
 msgstr "{site} için Yeni Worktree"
 
+msgid "worktrees.not_served"
+msgstr "Flock, {site} sitesinin git worktree'lerini sunmuyor ve kurmuyor."
+
 msgid "worktrees.own_database"
 msgstr "kendi veritabanı"
 
@@ -2038,6 +2095,9 @@ msgstr "Kurulumu Yeniden Çalıştır"
 
 msgid "worktrees.see_log"
 msgstr "logunu gör"
+
+msgid "worktrees.serve"
+msgstr "Worktree'leri sun"
 
 msgid "worktrees.set_up_action"
 msgstr "Kur"

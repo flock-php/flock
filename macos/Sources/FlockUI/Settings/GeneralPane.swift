@@ -83,7 +83,7 @@ struct GeneralPane: View {
                 }
 
                 Section("general.startup") {
-                    Toggle("general.open_flocks_menu_bar_app", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
+                    Toggle("general.start_flock_at_login", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
                     if let loginError {
                         Text(loginError).font(.caption).foregroundStyle(.orange)
                     }

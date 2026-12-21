@@ -210,7 +210,7 @@ fn main() -> glib::ExitCode {
         let main = window::MainWindow::new(app, m.clone());
         m.start_polling();
         if screenshot.is_none() && !relaunched {
-            m.start_if_stopped();
+            m.start_on_launch();
         }
         w.main.replace(Some(main.clone()));
         // At login, the window only shows if there is no tray to stay in.

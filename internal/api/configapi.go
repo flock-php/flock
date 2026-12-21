@@ -279,6 +279,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					site.Domain = existing.Domain
 				}
 			}
+			if existing, ok := cfg.FindSite(site.Name); ok && !existing.Parked {
+				site.NoWorktrees = existing.NoWorktrees
+			}
 			if err := cfg.Upsert(site); err != nil {
 				return invalid("%v", err)
 			}
@@ -299,6 +302,8 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 			// Root is the document root on this machine, relative to the project ("" lets the
 			// project's .flockrc or detection decide again).
 			Root *string `json:"root"`
+			// Worktrees is whether Flock serves and sets up the site's git worktrees.
+			Worktrees *bool `json:"worktrees"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -359,6 +364,9 @@ func registerConfig(mux *http.ServeMux, b Backend) {
 					return invalid("Laravel Reverb isn't installed in %s — run `php artisan install:broadcasting --reverb`", site.Path)
 				}
 				cfg.SetReverb(&site, *body.Reverb)
+			}
+			if body.Worktrees != nil {
+				site.NoWorktrees = !*body.Worktrees
 			}
 			// A parked site becomes linked so its settings can be stored.
 			site.Parked = false
@@ -655,6 +663,8 @@ type SiteChange struct {
 	Worker  *string `json:"worker,omitempty"`
 	Reverb  *bool   `json:"reverb,omitempty"`
 	Root    *string `json:"root,omitempty"`
+	// Worktrees is whether Flock serves and sets up the site's git worktrees.
+	Worktrees *bool `json:"worktrees,omitempty"`
 }
 
 // Config fetches config.json plus the installed versions.

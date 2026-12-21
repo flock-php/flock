@@ -95,7 +95,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="1" VerticalAlignment="Center">
                         <TextBlock Text="{l:Loc Key=General_OpenAtSignIn}" />
-                        <TextBlock Text="{l:Loc Key=General_OpenAtSignInDescription}"
+                        <TextBlock Text="{l:Loc Key=General_StartAtSignInDescription}"
                                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                     <ToggleSwitch x:Name="Startup" Grid.Column="1" MinWidth="0" Toggled="StartupToggled" OnContent="" OffContent="" VerticalAlignment="Center" />

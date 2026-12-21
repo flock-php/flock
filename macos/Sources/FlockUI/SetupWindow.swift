@@ -57,12 +57,12 @@ struct SetupWindow: View {
                 header(Text("setup.welcome"), Text("setup.flock_runs_your_laravel_sites"))
                 Form {
                     Section {
-                        item(Text("setup.background"), Text("setup.flock_daemon_serves_your_sites"), symbol: "server.rack")
+                        item(Text("setup.background"), Text("setup.background_until_quit"), symbol: "server.rack")
                         item(Text("setup.terminal_title"), Text("setup.terminal_description"), symbol: "terminal")
                         item(Text("setup.trusted_https_title"), Text("setup.macos_asks_for_your_password_twice"), symbol: "lock.fill")
                     }
                     Section {
-                        Toggle("general.open_flocks_menu_bar_app", isOn: Binding(get: { launchAtLogin }, set: { launchAtLogin = $0 }))
+                        Toggle("general.start_flock_at_login", isOn: Binding(get: { launchAtLogin }, set: { launchAtLogin = $0 }))
                             .toggleStyle(.checkbox)
                     }
                     // Settings → General has it too, but only once Flock is set up.

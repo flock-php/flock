@@ -3,6 +3,7 @@ package pr_review
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/google/go-github/v93/github"
 
@@ -20,6 +21,7 @@ type state struct {
 	owner      string
 	repository string
 	event      event
+	status     func(string, ...any)
 
 	observed observed
 	changes  []change
@@ -38,10 +40,13 @@ func (labels labelSet) Has(name string) bool {
 	return ok
 }
 
-func Run(ctx context.Context, client *github.Client, owner, repository string, eventData []byte, signalPath string) error {
-	current, err := newState(client, owner, repository, eventData, signalPath)
+func Run(ctx context.Context, client *github.Client, owner, repository string, eventData []byte, signalPath string, out ...io.Writer) error {
+	current, err := newState(client, owner, repository, eventData, signalPath, contribution.Status(out...))
 	if err != nil {
 		return err
+	}
+	if current.event.kind == pullRequestEventKind {
+		current.status("Checking review labels for PR #%d on %q.", current.event.number, current.event.action)
 	}
 	if err := current.collect(ctx); err != nil {
 		return err
@@ -50,8 +55,8 @@ func Run(ctx context.Context, client *github.Client, owner, repository string, e
 	return current.apply(ctx)
 }
 
-func newState(client *github.Client, owner, repository string, eventData []byte, signalPath string) (*state, error) {
-	currentEvent, err := parseEvent(eventData, signalPath)
+func newState(client *github.Client, owner, repository string, eventData []byte, signalPath string, status func(string, ...any)) (*state, error) {
+	currentEvent, err := parseEvent(eventData, signalPath, status)
 	if err != nil {
 		return nil, fmt.Errorf("parse pull request review event: %w", err)
 	}
@@ -60,5 +65,6 @@ func newState(client *github.Client, owner, repository string, eventData []byte,
 		owner:      owner,
 		repository: repository,
 		event:      currentEvent,
+		status:     status,
 	}, nil
 }
