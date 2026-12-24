@@ -259,6 +259,12 @@ public sealed class AppHost : IAsyncDisposable
             }
         }
 
+        // Before the windows close: closing a WSL daemon's setup would start Flock beside the exit.
+        await Attempt(() =>
+        {
+            host.Services.GetService<RuntimeService>()?.BeginExit();
+            return Task.CompletedTask;
+        });
         if (startTask is not null)
         {
             await Attempt(() => startTask);

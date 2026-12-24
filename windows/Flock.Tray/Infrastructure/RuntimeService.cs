@@ -237,6 +237,12 @@ public sealed class RuntimeService
     /// <summary>The user is quitting: nothing starts Flock any more.</summary>
     private bool quitting;
 
+    /// <summary>
+    /// The app exits, whichever way: closing its windows must not start Flock (closing a WSL
+    /// daemon's setup does the start that waited for it).
+    /// </summary>
+    public void BeginExit() => quitting = true;
+
     /// <summary>The start at launch waits for a WSL daemon's setup.</summary>
     private bool startAfterSetup;
 
