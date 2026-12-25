@@ -40,7 +40,7 @@ internal sealed partial class ServicesPane
         if (!row.IsAvailable)
         {
             panel.Children.Add(Ui.Caption(entry.Unavailable.Length > 0 ? entry.Unavailable : Localization.Format(Strings.Services_NotOnThisComputer, entry.Name)));
-            panel.Children.Add(CheckFooter(service.Id, Model.ReleaseActions.Resolve(service.Id)));
+            panel.Children.Add(CheckFooter(service.Id));
             return;
         }
         if (row.Job is { } job)
@@ -61,7 +61,7 @@ internal sealed partial class ServicesPane
         {
             panel.Children.Add(CatalogLines(entry, row));
         }
-        panel.Children.Add(CheckFooter(service.Id, Model.ReleaseActions.Resolve(service.Id)));
+        panel.Children.Add(CheckFooter(service.Id));
     }
 
     /// <summary>What it is, the version line and port, and Install (see InstallCard).</summary>

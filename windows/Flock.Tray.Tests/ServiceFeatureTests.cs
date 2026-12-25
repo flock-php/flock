@@ -373,6 +373,27 @@ public sealed class ServiceFeatureTests : IDisposable
     }
 
     [Fact]
+    public async Task InstallActionNamesThePickedLine()
+    {
+        handler.PostgresVersionsBody = "{\"port\":5432,\"majors\":[{\"major\":\"18\",\"latest\":\"18.2\"},{\"major\":\"17\",\"latest\":\"17.6\"}]}";
+        handler.CatalogBody = "{\"services\":[{\"id\":\"mysql\",\"name\":\"MySQL\",\"available\":true,\"lines\":[{\"id\":\"9.7\",\"latest\":\"9.7.41\"},{\"id\":\"8.4\",\"latest\":\"8.4.13\"},{\"id\":\"8.0\"}]}]}";
+        await using var postgres = new PostgresService(client, new OperationRunner());
+        await using var catalog = new CatalogFeatureService(client, new OperationRunner());
+        await postgres.RefreshAsync();
+        await catalog.RefreshAsync();
+        var actions = new ServiceReleaseActions(postgres, catalog);
+
+        Assert.Equal("Install PostgreSQL 18.2", actions.Resolve("postgres").AccessibleLabel);
+        Assert.Equal("Install PostgreSQL 17.6", actions.Resolve("postgres", "17").AccessibleLabel);
+        Assert.Equal("Install MySQL 9.7.41", actions.Resolve("mysql").AccessibleLabel);
+        Assert.Equal("Install MySQL 8.4.13", actions.Resolve("mysql", "8.4").AccessibleLabel);
+        // The newest release of the picked line isn't known.
+        Assert.Equal("Install MySQL", actions.Resolve("mysql", "8.0").AccessibleLabel);
+        // A line that is no longer offered.
+        Assert.Equal("Install MySQL 9.7.41", actions.Resolve("mysql", "5.7").AccessibleLabel);
+    }
+
+    [Fact]
     public async Task ReleaseActionsResolveAllUpdatesWithOrderedTargets()
     {
         handler.PostgresVersionsBody = "{\"active\":\"18\",\"port\":5432,\"majors\":[{\"major\":\"18\",\"installed\":\"18.1\",\"latest\":\"18.2\",\"update\":true,\"active\":true},{\"major\":\"17\",\"installed\":\"17.1\",\"latest\":\"17.2\",\"update\":true,\"active\":false}]}";

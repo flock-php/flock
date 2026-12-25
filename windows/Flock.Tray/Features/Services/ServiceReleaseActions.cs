@@ -45,7 +45,9 @@ public sealed record ServiceReleaseRow(
 public sealed class ServiceReleaseActions(PostgresService postgres, CatalogService catalog)
 {
 
-    public ServiceReleaseAction Resolve(string serviceId) => serviceId == "postgres" ? ResolvePostgres() : ResolveCatalog(serviceId);
+    /// <summary>The action for a service; a first install names the picked line, else the first one.</summary>
+    public ServiceReleaseAction Resolve(string serviceId, string? installLine = null) =>
+        serviceId == "postgres" ? ResolvePostgres(installLine) : ResolveCatalog(serviceId, installLine);
 
     /// <summary>Returns the current uninstalled release targets in their snapshot order.</summary>
     public IReadOnlyList<ServiceReleaseTarget> InstallTargets(string serviceId) => ResolveRow(serviceId).Lines
@@ -151,7 +153,7 @@ public sealed class ServiceReleaseActions(PostgresService postgres, CatalogServi
             ? postgres.InstallAsync(line, token)
             : catalog.InstallAsync(serviceId, line, token: token);
 
-    private ServiceReleaseAction ResolvePostgres()
+    private ServiceReleaseAction ResolvePostgres(string? installLine)
     {
         var versions = postgres.Current;
         if (!postgres.HasSnapshot || versions is null)
@@ -166,7 +168,7 @@ public sealed class ServiceReleaseActions(PostgresService postgres, CatalogServi
         var targets = InstallTargets("postgres");
         if (!versions.AnyInstalled && targets.Count > 0)
         {
-            return new ServiceReleaseAction(ServiceReleaseActionKind.Install, InstallLabel("PostgreSQL", targets[0]), true,
+            return new ServiceReleaseAction(ServiceReleaseActionKind.Install, InstallLabel("PostgreSQL", targets, installLine), true,
                 versions.CheckedAt, versions.CheckError, targets, null);
         }
 
@@ -184,7 +186,7 @@ public sealed class ServiceReleaseActions(PostgresService postgres, CatalogServi
         return Check(versions.CheckedAt, versions.CheckError);
     }
 
-    private ServiceReleaseAction ResolveCatalog(string serviceId)
+    private ServiceReleaseAction ResolveCatalog(string serviceId, string? installLine)
     {
         var snapshot = catalog.Current;
         if (!catalog.HasSnapshot || snapshot is null)
@@ -206,7 +208,7 @@ public sealed class ServiceReleaseActions(PostgresService postgres, CatalogServi
         var targets = InstallTargets(serviceId);
         if (!entry.Lines.Any(line => line.Installed) && targets.Count > 0)
         {
-            return new ServiceReleaseAction(ServiceReleaseActionKind.Install, InstallLabel(entry.Name, targets[0]), true,
+            return new ServiceReleaseAction(ServiceReleaseActionKind.Install, InstallLabel(entry.Name, targets, installLine), true,
                 snapshot.CheckedAt, snapshot.CheckError, targets, null);
         }
 
@@ -236,8 +238,11 @@ public sealed class ServiceReleaseActions(PostgresService postgres, CatalogServi
     private static ServiceReleaseAction Check(DateTimeOffset? checkedAt, string checkError) =>
         new(ServiceReleaseActionKind.Check, Strings.General_CheckForUpdates, true, checkedAt, checkError, [], null);
 
-    private static string InstallLabel(string serviceName, ServiceReleaseTarget target) =>
-        Localization.Format(Strings.Services_InstallName, target.Latest.Length > 0 ? $"{serviceName} {target.Latest}" : serviceName);
+    private static string InstallLabel(string serviceName, IReadOnlyList<ServiceReleaseTarget> targets, string? line)
+    {
+        var target = targets.FirstOrDefault(candidate => candidate.Line == line) ?? targets[0];
+        return Localization.Format(Strings.Services_InstallName, target.Latest.Length > 0 ? $"{serviceName} {target.Latest}" : serviceName);
+    }
 
     private static ServiceReleaseLine ResolvePostgresLine(PostgresMajor major)
     {

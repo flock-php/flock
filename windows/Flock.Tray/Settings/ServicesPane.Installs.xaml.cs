@@ -16,6 +16,9 @@ internal sealed partial class ServicesPane
     // The poll loop's wait; cancelled to look again right away after starting something.
     private CancellationTokenSource? nap;
 
+    // The shown detail's CheckFooter, whose install button names the picked version.
+    private StackPanel? checkFooter;
+
     /// <summary>Some PostgreSQL operation runs: other PostgreSQL actions wait for it.</summary>
     private bool PostgresWorking => Model.Postgres.IsRunning || Model.Postgres.Current?.AnyBusy == true;
 
@@ -107,7 +110,7 @@ internal sealed partial class ServicesPane
             panel.Children.Add(ActiveCard(versions));
             panel.Children.Add(VersionList(versions, rows.ReleaseActions.ResolveRow("postgres")));
         }
-        panel.Children.Add(CheckFooter("postgres", rows.ReleaseActions.Resolve("postgres")));
+        panel.Children.Add(CheckFooter("postgres"));
         panel.Children.Add(Ui.Caption(Strings.Services_Postgres_ClientTools));
     }
 
@@ -296,8 +299,10 @@ internal sealed partial class ServicesPane
     // Shared pieces
 
     /// <summary>"Last checked …" with "Check for Updates", and the last check's error, kept small.</summary>
-    private StackPanel CheckFooter(string serviceId, ServiceReleaseAction action)
+    private StackPanel CheckFooter(string serviceId)
     {
+        var line = serviceId == "postgres" ? rows.PostgresDraftMajor : rows.CatalogServices.FirstOrDefault(service => service.Id == serviceId)?.DraftLine;
+        var action = rows.ReleaseActions.Resolve(serviceId, line);
         var text = action.CheckedAt is { } at ? Localization.Format(Strings.Versions_LastChecked, Ui.Relative(at)) : Strings.Versions_NotChecked;
         UIElement release = action.Kind switch
         {
@@ -320,7 +325,17 @@ internal sealed partial class ServicesPane
             ToolTipService.SetToolTip(error, action.CheckError);
             footer.Children.Add(Ui.Row(6, Ui.Icon(Ui.GlyphWarning, 12, Ui.Caution), error));
         }
+        checkFooter = footer;
         return footer;
+    }
+
+    /// <summary>Only the footer, so that the version picker keeps its focus.</summary>
+    private void RefreshCheckFooter(string serviceId)
+    {
+        if (checkFooter is { Parent: Panel panel } footer)
+        {
+            panel.Children[panel.Children.IndexOf(footer)] = CheckFooter(serviceId);
+        }
     }
 
     private async Task RunReleaseActionAsync(string serviceId, ServiceReleaseAction action)
@@ -404,6 +419,7 @@ internal sealed partial class ServicesPane
                 {
                     catalogDraft.DraftLine = version;
                 }
+                RefreshCheckFooter(id);
             }
         };
         // With one version there's nothing to pick, but the box still says what installs.
