@@ -37,6 +37,9 @@ internal sealed partial class PanelWindow : Window
         model = viewModel.Model;
         InitializeComponent();
         Root.DataContext = viewModel;
+        // Set the content's width up front, because the window opens much wider than the panel
+        // and WinUI keeps some rows at that width when the panel has to scroll.
+        Root.Width = Width;
         dispatcher = DispatcherQueue.GetForCurrentThread() ?? throw new InvalidOperationException("The panel dispatcher is unavailable.");
         hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         Title = App.Current.Options.Identity.DisplayName;
