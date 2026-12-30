@@ -59,11 +59,16 @@ func Find(dir, id string) (Message, error) {
 	if strings.ContainsAny(id, `/\`) {
 		return Message{}, fmt.Errorf("invalid message id %q", id)
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*", id+".eml"))
-	if len(matches) == 0 {
-		return Message{}, fmt.Errorf("no message %s", id)
+	paths, err := filepath.Glob(filepath.Join(dir, "*", "*.eml"))
+	if err != nil {
+		return Message{}, err
 	}
-	return read(matches[0])
+	for _, path := range paths {
+		if filepath.Base(path) == id+".eml" { // the ID is a name, not a pattern to glob with
+			return read(path)
+		}
+	}
+	return Message{}, fmt.Errorf("no message %s", id)
 }
 
 // Parse reads a stored message and decodes its bodies, headers and attachments.

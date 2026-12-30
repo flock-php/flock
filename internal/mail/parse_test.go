@@ -104,3 +104,30 @@ func TestFindRejectsPathTraversal(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestFindTakesTheIDLiterally(t *testing.T) {
+	dir, _ := storeMessage(t, "Subject: hi\r\n\r\nbody\r\n")
+
+	for _, id := range []string{"*", "?", "1-*", "1-00000?", "[1]-000001", "[", ""} {
+		_, err := Find(dir, id)
+		if err == nil || err.Error() != "no message "+id {
+			t.Errorf("Find(%q) = %v, want no message", id, err)
+		}
+	}
+}
+
+func TestFindLooksInEveryInbox(t *testing.T) {
+	dir, _ := storeMessage(t, "Subject: first\r\n\r\nbody\r\n")
+	path := filepath.Join(dir, "shop", "2-000001.eml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("Subject: second\r\n\r\nbody\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	msg, err := Find(dir, "2-000001")
+	if err != nil || msg.Inbox != "shop" || msg.Subject != "second" {
+		t.Fatalf("got %+v %v", msg, err)
+	}
+}
