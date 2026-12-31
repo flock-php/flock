@@ -12,30 +12,43 @@ func TestParseRepository(t *testing.T) {
 	}
 }
 
-func TestValidCommandAcceptsOnlyWorkflowCommands(t *testing.T) {
+func TestParseCommand(t *testing.T) {
 	tests := []struct {
 		args []string
-		want bool
+		want command
 	}{
-		{args: []string{"pr"}, want: true},
-		{args: []string{"pr-review"}, want: true},
-		{args: []string{"merge"}, want: true},
-		{args: []string{"release-sync", "134", "2"}, want: true},
-		{args: []string{"release-sync", "0", "2"}, want: false},
-		{args: []string{"release-sync", "134", "abc"}, want: false},
-		{args: []string{"issue", "triage"}, want: true},
-		{args: []string{"issue", "assignment"}, want: true},
-		{args: []string{"issue"}, want: false},
-		{args: []string{"issue", "close"}, want: false},
-		{args: []string{"pr", "extra"}, want: false},
-		{args: nil, want: false},
+		{[]string{"pr"}, command{name: "pr"}},
+		{[]string{"merge"}, command{name: "merge"}},
+		{[]string{"issue", "triage"}, command{name: "issue triage"}},
+		{[]string{"issue", "assignment"}, command{name: "issue assignment"}},
+		{[]string{"release-sync", "134", "2"}, command{name: "release-sync", pullRequest: 134, milestone: 2}},
 	}
 	for _, test := range tests {
-		t.Run("command", func(t *testing.T) {
-			if got := validCommand(test.args); got != test.want {
-				t.Fatalf("validCommand(%q) = %v, want %v", test.args, got, test.want)
-			}
-		})
+		got, err := parseCommand(test.args)
+		if err != nil || got != test.want {
+			t.Errorf("parseCommand(%q) = %+v, %v; want %+v", test.args, got, err, test.want)
+		}
+	}
+}
+
+func TestRunRejectsInvalidCommandsBeforeReadingEnvironment(t *testing.T) {
+	t.Setenv("GITHUB_REPOSITORY", "")
+	const usage = "usage: github pr | issue triage|assignment | merge | release-sync <pr-number> <milestone-number>"
+	for _, args := range [][]string{
+		nil,
+		{"pr-review"},
+		{"pr", "extra"},
+		{"issue"},
+		{"issue triage"},
+		{"issue", "close"},
+		{"release-sync", "134"},
+		{"release-sync", "0", "2"},
+		{"release-sync", "134", "abc"},
+		{"release-sync", "134", "-1"},
+	} {
+		if err := run(t.Context(), args); err == nil || err.Error() != usage {
+			t.Errorf("run(%q) = %v; want %q", args, err, usage)
+		}
 	}
 }
 
